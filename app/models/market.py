@@ -23,7 +23,7 @@ class PriceObservation(BaseModel):
         description="Normalized player/card identifier",
     )
     platform: MarketPlatform
-    price: int = Field(gt=0, description="Price in in-game coins")
+    price: int = Field(strict=True, gt=0, description="Price in in-game coins")
     observed_at: datetime
     source: str = Field(
         min_length=1,

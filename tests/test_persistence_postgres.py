@@ -13,6 +13,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.db.models import PriceObservationRecord
 from app.models.market import MarketPlatform, PriceObservation
 from app.repositories.price_observations import PriceObservationRepository
+from app.providers.test_market_data import TestMarketDataProvider
+from app.services.ingestion import MarketDataIngestionService
 
 
 def postgres_url() -> str:
@@ -52,8 +54,10 @@ def test_save_and_read_price_observation_from_postgres() -> None:
             async with sessions() as session:
                 repository = PriceObservationRepository(session)
                 saved = await repository.save(make_observation(card_id, moment))
+                duplicate = await repository.save(make_observation(card_id, moment, price=9999))
                 rows = await repository.get_for_card(card_id, MarketPlatform.PC)
                 assert saved.card_id == card_id
+                assert duplicate == saved
                 assert len(rows) == 1
                 assert rows[0] == saved
         finally:
@@ -108,6 +112,50 @@ def test_repository_filters_card_platform_and_time_range() -> None:
                 await session.execute(
                     delete(PriceObservationRecord).where(
                         PriceObservationRecord.card_id.in_([card_id, other_card])
+                    )
+                )
+                await session.commit()
+            await engine.dispose()
+
+    run_async(run())
+
+
+def test_test_provider_ingests_batch_idempotently_into_postgres() -> None:
+    async def run() -> None:
+        engine = create_async_engine(postgres_url())
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        provider = TestMarketDataProvider()
+        card_ids = [item.card_id for item in await provider.fetch_observations()]
+        try:
+            async with sessions() as session:
+                await session.execute(
+                    delete(PriceObservationRecord).where(
+                        PriceObservationRecord.source == provider.name,
+                        PriceObservationRecord.card_id.in_(card_ids),
+                    )
+                )
+                await session.commit()
+                repository = PriceObservationRepository(session)
+                service = MarketDataIngestionService(provider, repository)
+                first = await service.ingest()
+                second = await service.ingest()
+
+                assert (first.fetched_count, first.inserted_count, first.duplicate_count) == (4, 4, 0)
+                assert second.fetched_count == 4
+                assert second.inserted_count == 0
+                assert second.duplicate_count == 4
+
+                for raw in await provider.fetch_observations():
+                    rows = await repository.get_for_card(raw.card_id, MarketPlatform.PC)
+                    assert len(rows) == 1
+                    assert rows[0].price == raw.price
+                    assert rows[0].source == provider.name
+        finally:
+            async with sessions() as session:
+                await session.execute(
+                    delete(PriceObservationRecord).where(
+                        PriceObservationRecord.source == provider.name,
+                        PriceObservationRecord.card_id.in_(card_ids),
                     )
                 )
                 await session.commit()

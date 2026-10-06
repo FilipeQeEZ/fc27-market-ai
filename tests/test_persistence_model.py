@@ -1,4 +1,4 @@
-from sqlalchemy import CheckConstraint
+from sqlalchemy import CheckConstraint, UniqueConstraint
 
 from app.db.models import PriceObservationRecord
 
@@ -16,6 +16,10 @@ def test_price_observation_table_has_expected_columns_and_index() -> None:
     }
     assert table.primary_key.columns.keys() == ["id"]
     assert any(isinstance(item, CheckConstraint) for item in table.constraints)
-    assert "ix_price_observations_card_platform_time" in {
-        index.name for index in table.indexes
-    }
+    identity_constraint = next(
+        constraint
+        for constraint in table.constraints
+        if isinstance(constraint, UniqueConstraint)
+    )
+    assert identity_constraint.name == "uq_price_observations_identity"
+    assert list(identity_constraint.columns.keys()) == ["card_id", "platform", "observed_at", "source"]

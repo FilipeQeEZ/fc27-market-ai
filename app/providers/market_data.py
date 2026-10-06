@@ -1,9 +1,18 @@
-"""Contracts for market data sources; no source integration is implemented yet."""
+"""Provider-neutral raw observations and market data provider contract."""
 
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol, Sequence
 
-from app.models.market import MarketPlatform, MarketPriceSnapshot
+
+@dataclass(frozen=True, slots=True)
+class RawMarketObservation:
+    """Untrusted, source-neutral values returned by a provider for normalization."""
+
+    card_id: str
+    platform: str
+    price: int
+    observed_at: datetime
 
 
 class MarketDataProvider(Protocol):
@@ -13,12 +22,5 @@ class MarketDataProvider(Protocol):
     def name(self) -> str:
         """Stable provider identifier stored with observations."""
 
-    async def fetch_price_history(
-        self,
-        item_id: str,
-        platform: MarketPlatform,
-        *,
-        start: datetime,
-        end: datetime,
-    ) -> Sequence[MarketPriceSnapshot]:
-        """Return normalized observations in the requested time window."""
+    async def fetch_observations(self) -> Sequence[RawMarketObservation]:
+        """Return one batch of raw observations in a provider-neutral shape."""

@@ -39,6 +39,16 @@ python -m pytest
 
 To run against a separate test database, create it first, set `TEST_DATABASE_URL` to it, then run `python -m alembic upgrade head` with `DATABASE_URL` set to the same test database.
 
+## Manual test ingestion
+
+With PostgreSQL running and the schema migrated, run the deterministic provider once:
+
+```powershell
+python -m app.services.run_test_ingestion
+```
+
+The provider returns four fixed PC observations with stable UTC timestamps. The ingestion service validates and normalizes the entire batch before passing it to the repository. Repeating the command skips already stored source/card/platform/timestamp identities.
+
 ## Project stage
 
-**M1.2 — PostgreSQL persistence layer** implementation is in place: the application has a normalized `PriceObservation`, PostgreSQL mapping, repository, schema migration, and local Compose service. Real PostgreSQL verification depends on Docker/PostgreSQL being available on the host. External data providers, market ingestion, trading logic, AI analysis, and a frontend remain out of scope. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for status and verification notes.
+**M1.3 — Provider-neutral market data ingestion pipeline** is in place. The application has a deterministic test provider, batch normalization/validation, PostgreSQL persistence through the repository, and idempotent inserts. No real market data provider is connected. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for architecture and status.

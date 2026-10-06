@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, Index, Integer, String
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -14,11 +14,12 @@ class PriceObservationRecord(Base):
     __tablename__ = "price_observations"
     __table_args__ = (
         CheckConstraint("price > 0", name="ck_price_observations_price_positive"),
-        Index(
-            "ix_price_observations_card_platform_time",
+        UniqueConstraint(
             "card_id",
             "platform",
             "observed_at",
+            "source",
+            name="uq_price_observations_identity",
         ),
     )
 
