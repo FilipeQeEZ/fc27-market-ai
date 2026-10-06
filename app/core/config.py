@@ -2,6 +2,20 @@
 
 from dataclasses import dataclass
 import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+def load_environment(dotenv_path: Path | None = None) -> None:
+    """Load local environment defaults without overriding process variables."""
+    load_dotenv(dotenv_path or PROJECT_ROOT / ".env", override=False)
+
+
+load_environment()
 
 
 def _as_bool(value: str) -> bool:

@@ -3,7 +3,7 @@
 from datetime import datetime
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 
 class MarketPlatform(StrEnum):
@@ -12,18 +12,26 @@ class MarketPlatform(StrEnum):
     PC = "pc"
 
 
-class MarketPriceSnapshot(BaseModel):
+class PriceObservation(BaseModel):
     """A provider-independent observation of one card's market price."""
 
     model_config = ConfigDict(frozen=True)
 
-    item_id: str = Field(min_length=1, description="Normalized player/card identifier")
+    card_id: str = Field(
+        min_length=1,
+        validation_alias=AliasChoices("card_id", "item_id"),
+        description="Normalized player/card identifier",
+    )
     platform: MarketPlatform
     price: int = Field(gt=0, description="Price in in-game coins")
     observed_at: datetime
-    provider: str = Field(min_length=1, description="Source provider identifier")
+    source: str = Field(
+        min_length=1,
+        validation_alias=AliasChoices("source", "provider"),
+        description="Source provider identifier",
+    )
 
-    @field_validator("item_id", "provider")
+    @field_validator("card_id", "source")
     @classmethod
     def strip_identifiers(cls, value: str) -> str:
         normalized = value.strip()
@@ -37,3 +45,17 @@ class MarketPriceSnapshot(BaseModel):
         if value.tzinfo is None or value.utcoffset() is None:
             raise ValueError("observed_at must include a timezone.")
         return value
+
+    @property
+    def item_id(self) -> str:
+        """Compatibility with the M1.1 provider contract terminology."""
+        return self.card_id
+
+    @property
+    def provider(self) -> str:
+        """Compatibility with the M1.1 provider contract terminology."""
+        return self.source
+
+
+# Keep the M1.1 public type name working while standardizing on PriceObservation.
+MarketPriceSnapshot = PriceObservation

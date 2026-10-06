@@ -1,41 +1,44 @@
 # FC27 Market AI
 
-FC27 Market AI is a PC-focused Ultimate Team market intelligence project. It is being built as a data-first backend: normalized source data and price history will be the foundation for future analysis and investment signals.
+FC27 Market AI is a PC-focused Ultimate Team market intelligence project. The backend is being built around normalized market observations and a provider-independent data pipeline.
 
-## Current stack
+## Stack
 
-- Python 3.11+
-- FastAPI and Uvicorn
-- Pydantic domain validation
-- PostgreSQL is planned; the database connection setting is reserved, but persistence is not implemented yet
-- Pytest for backend tests
+- Python 3.11+, FastAPI, and Uvicorn
+- SQLAlchemy 2.x with PostgreSQL through psycopg 3
+- Alembic migrations
+- Pytest; persistence integration tests use PostgreSQL directly
 
-## Run locally
-
-Create and activate a virtual environment, then install dependencies:
+## Local setup
 
 ```powershell
 py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements-dev.txt
+Copy-Item .env.example .env
+docker compose up -d db
 ```
 
-Copy `.env.example` to `.env` and set the variables in your shell or run configuration. The application reads process environment variables directly; `.env` files are examples and are not loaded automatically.
-
-Start the API from the repository root:
+Docker Compose reads the local `.env` file for `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD`. The application and Alembic also load `.env` from the repository root automatically. Process environment variables take precedence over values from the file. The example values are for local development only:
 
 ```powershell
+python -m alembic upgrade head
 uvicorn app.main:app --reload
 ```
 
-The root endpoint is at `http://127.0.0.1:8000/`, the health endpoint at `http://127.0.0.1:8000/health`, and the OpenAPI UI at `http://127.0.0.1:8000/docs`.
+The API is at `http://127.0.0.1:8000/`; `/health` reports API process health and `/health/db` checks PostgreSQL connectivity. OpenAPI docs are at `/docs`.
 
 ## Tests
 
+The regular test suite includes fast unit tests. PostgreSQL integration tests are skipped unless `TEST_DATABASE_URL` points to a migrated PostgreSQL database using psycopg. Use a dedicated test database because the tests write and remove uniquely named test rows; SQLite is not used as a substitute.
+
 ```powershell
+$env:TEST_DATABASE_URL = "postgresql+psycopg://fc27:local_dev_password@127.0.0.1:5432/fc27_market_ai"
 python -m pytest
 ```
 
+To run against a separate test database, create it first, set `TEST_DATABASE_URL` to it, then run `python -m alembic upgrade head` with `DATABASE_URL` set to the same test database.
+
 ## Project stage
 
-The project is at **M1.1 — Backend Foundation**. It has a small FastAPI application, environment-backed settings, a normalized market observation model, and a provider contract. No external market data, database persistence, trading logic, AI analysis, or frontend has been implemented. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for the current milestone and next steps.
+**M1.2 — PostgreSQL persistence layer** implementation is in place: the application has a normalized `PriceObservation`, PostgreSQL mapping, repository, schema migration, and local Compose service. Real PostgreSQL verification depends on Docker/PostgreSQL being available on the host. External data providers, market ingestion, trading logic, AI analysis, and a frontend remain out of scope. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for status and verification notes.
