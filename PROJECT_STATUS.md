@@ -2,9 +2,17 @@
 
 ## Current milestone
 
-**M2.3 — Collector Orchestration & Monitoring**
+**M3.1 — Market Feature Engine**
 
 ## Completed
+
+- M3.1 adds a deterministic, read-only feature layer over existing M2.1/M2.2 capture tables; raw capture schemas and migrations are unchanged.
+- Player/platform features include latest observed price, point-in-time window changes (5m/15m/1h/3h/24h), percentage/rate changes, 24h rolling high/low/mean/median and guarded z-score, freshness, missing-interval counts, duplicate/conflict handling, and capture-quality metrics. Insufficient history and unavailable price-range position are explicit statuses/null values.
+- Market features include per-platform current market index/momentum and window changes, one-hour rising/falling/flat breadth, data freshness, capture quality, duplicate/conflict and missing-interval metrics. No regime is inferred without validated thresholds.
+- Price-range features preserve each stored event's source date separately from server `observed_at`, calculate old/new bound deltas and direction, and report platform as unknown because the existing event contract has no platform field.
+- All analytical inputs are ordered and filtered by server `observed_at`; future observations are excluded at the requested point in time. Calculations are pure functions in `app/features/market.py`; repository/service/API concerns are separate.
+- Added read-only endpoints: `/api/features/players/{player_id}/{platform}`, `/api/features/market`, and `/api/features/price-ranges`.
+- Current database history inspected for M3.1 is sparse: player snapshots are limited to two close captures, while market-index and price-range tables have no captures. Longer-window feature results therefore correctly report insufficient history until collection accumulates it.
 
 - M1.1 FastAPI foundation, environment-backed settings, normalized market observation model, provider contract, and baseline API tests.
 - PostgreSQL persistence with SQLAlchemy 2.x and psycopg 3.
@@ -35,6 +43,8 @@
 
 ## Verification status
 
+- M3.1 verification: full PostgreSQL-enabled suite `100 passed, 0 skipped`; browser service-worker tests `11 passed`; `git diff --check` clean. Pytest reports one non-blocking Starlette/httpx deprecation warning.
+
 - M2.1 end-to-end verification completed: `pytest` 74 passed, 0 skipped; Alembic revision `0003_market_player_capture`. Live Chrome capture returned 120 records and 0 rejected rows; PostgreSQL contained 240 `market_player_snapshots` across 2 runs.
 - M2.2 PostgreSQL migration `0004_market_context_data` applied; current head is `0004_market_context_data`.
 - Full suite with `TEST_DATABASE_URL` set to `DATABASE_URL`: 83 passed, 0 skipped. This includes PostgreSQL integration tests for price ranges, market-index platform/history series, partial and invalid quality reports, and capture retry idempotency.
@@ -43,7 +53,7 @@
 
 ## Next milestone
 
-**Next milestone — to be defined after M2.3 review.**
+**Next milestone — M3.2 to be defined after M3.1 review.**
 
 ## Architecture decisions
 

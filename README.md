@@ -90,6 +90,12 @@ python -m app.services.run_test_ingestion
 
 The provider returns four fixed PC observations with stable UTC timestamps. The ingestion service validates and normalizes the entire batch before passing it to the repository. Repeating the command skips already stored source/card/platform/timestamp identities.
 
+## Deterministic market features (M3.1)
+
+The read-only feature API derives player price history, platform market-index changes/breadth, price-range change events, and data-quality metrics from persisted M2.x observations. Endpoints are `GET /api/features/players/{player_id}/{platform}`, `GET /api/features/market`, and `GET /api/features/price-ranges`. Each accepts an optional timezone-aware `as_of` query parameter for point-in-time calculations. Insufficient history and missing intervals are represented by explicit statuses and null values. Calculations use backend `observed_at`, exclude future observations, and do not generate trading recommendations.
+
+Player price-range position is reported as unavailable because current player snapshots do not contain platform-specific current bounds. Price-range events have no platform in their source contract, so their platform remains unknown. The repository currently contains only a small player snapshot history and no market-index or price-range captures; longer-window features will remain unavailable until collection builds history. No raw-table migration is part of M3.1.
+
 ## Project stage
 
-**M2.1, M2.2, and M2.3 — implemented and verified.** M2.3 adds a persistent extension schedule that rotates the three whitelisted pages, per-source monitoring, conservative idempotent retries, and a backend monitoring endpoint without a schema migration. Full PostgreSQL-enabled suite: 83 passed, 0 skipped. Collection remains limited to the three supported pages and runs through the user's browser and local API. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for architecture and status.
+**M3.1 — Market Feature Engine implemented.** This adds deterministic read-only feature calculations and API queries without LLM analysis or trading signals. M2.1–M2.3 collection remains unchanged. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for architecture, current data limitations, and the next milestone.
