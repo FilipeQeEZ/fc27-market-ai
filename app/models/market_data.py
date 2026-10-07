@@ -1,0 +1,105 @@
+"""Typed, provider-neutral contracts for normalized market data."""
+
+from datetime import date, datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class _FrozenModel(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+
+class MarketPlayerSnapshot(_FrozenModel):
+    player_id: str
+    player_name: str
+    player_url: str
+    platform: str
+    current_price: int | None = Field(default=None, gt=0)
+    updated_text: str | None = None
+    updated_age_seconds: int | None = Field(default=None, ge=0)
+    trend_percent: float | None = None
+    ea_average: int | None = Field(default=None, ge=0)
+    difference_percent: float | None = None
+    difference_coins: int | None = Field(default=None, ge=0)
+    ea_tax: int | None = Field(default=None, ge=0)
+    after_tax: int | None = Field(default=None, ge=0)
+    sales_url: str | None = None
+    source: str
+    observed_at: datetime | None = None
+
+
+class PriceRangeEvent(_FrozenModel):
+    player_id: str
+    player_name: str
+    rating: int = Field(ge=0, le=99)
+    position: str
+    version: str
+    old_min: int = Field(ge=0)
+    old_max: int = Field(ge=0)
+    new_min: int = Field(ge=0)
+    new_max: int = Field(ge=0)
+    updated_on: date
+    source: str
+    observed_at: datetime | None = None
+
+
+class HistoricalPricePoint(_FrozenModel):
+    timestamp: datetime
+    value: float
+    source: str
+    platform: str | None = None
+
+
+class MarketTopMover(_FrozenModel):
+    player_id: str
+    player_name: str
+    player_url: str
+    period: str
+    direction: Literal["gainer", "loser"]
+    change_percent: float
+    current_price: int | None = Field(default=None, gt=0)
+    source: str
+    platform: str | None = None
+
+
+class MarketIndexSnapshot(_FrozenModel):
+    current_index: dict[str, float]
+    intraday_series: dict[str, tuple[HistoricalPricePoint, ...]]
+    daily_series: dict[str, tuple[HistoricalPricePoint, ...]]
+    momentum_percent: dict[str, float]
+    top_movers: tuple[MarketTopMover, ...] = ()
+    source: str
+    observed_at: datetime | None = None
+
+
+class SalesObservation(_FrozenModel):
+    player_id: str
+    platform: str
+    price: int = Field(gt=0)
+    observed_at: datetime
+    source: str
+    sale_id: str | None = None
+
+
+class ConsumableSnapshot(_FrozenModel):
+    item_id: str
+    name: str
+    platform: str
+    price: int | None = Field(default=None, gt=0)
+    min_price: int | None = Field(default=None, ge=0)
+    max_price: int | None = Field(default=None, ge=0)
+    boost: tuple[str, ...] = ()
+    preferred_positions: tuple[str, ...] = ()
+    source: str
+    observed_at: datetime | None = None
+
+
+class ManagerPriceSnapshot(_FrozenModel):
+    country_id: str | None = None
+    country: str
+    card_tier: str
+    platform: str | None
+    price: int | None = Field(default=None, gt=0)
+    source: str
+    observed_at: datetime | None = None
