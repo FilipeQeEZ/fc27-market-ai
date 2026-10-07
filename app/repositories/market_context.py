@@ -162,6 +162,29 @@ class MarketContextRepository:
         await self._session.commit()
         return MarketContextPersistenceResult(0, False, capture.observed_at)
 
+    async def monitoring_status(
+        self, page_type: str
+    ) -> tuple[MarketContextCaptureRunRecord | None, MarketContextCaptureRunRecord | None]:
+        successful = await self._session.scalar(
+            select(MarketContextCaptureRunRecord)
+            .where(
+                MarketContextCaptureRunRecord.page_type == page_type,
+                MarketContextCaptureRunRecord.status == "success",
+            )
+            .order_by(MarketContextCaptureRunRecord.observed_at.desc())
+            .limit(1)
+        )
+        failed = await self._session.scalar(
+            select(MarketContextCaptureRunRecord)
+            .where(
+                MarketContextCaptureRunRecord.page_type == page_type,
+                MarketContextCaptureRunRecord.status != "success",
+            )
+            .order_by(MarketContextCaptureRunRecord.observed_at.desc())
+            .limit(1)
+        )
+        return successful, failed
+
     async def _insert_capture(self, capture: MarketContextCaptureRun) -> tuple[bool, bool]:
         values = {
             "capture_id": capture.capture_id,

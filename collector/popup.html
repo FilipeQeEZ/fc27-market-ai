@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>FC27 Market AI Capture</title>
     <style>
-      body { width: 300px; margin: 16px; font: 14px system-ui, sans-serif; color: #17212b; }
+      body { width: 340px; margin: 16px; font: 14px system-ui, sans-serif; color: #17212b; }
       button { width: 100%; margin-top: 8px; padding: 10px; border: 0; border-radius: 6px; background: #176b4d; color: white; font-weight: 600; cursor: pointer; }
       button.secondary { background: #455461; }
       button:disabled { opacity: .65; cursor: wait; }
@@ -17,28 +17,37 @@
       #message { min-height: 2.8em; margin-top: 12px; line-height: 1.4; overflow-wrap: anywhere; }
       #message[data-kind="error"] { color: #a32121; }
       #message[data-kind="success"] { color: #176b4d; }
+      #source-status { padding-left: 18px; margin-bottom: 0; }
+      #source-status li { margin-top: 6px; overflow-wrap: anywhere; }
     </style>
   </head>
   <body>
-    <label for="capture-type">FUTBIN page type</label>
+    <label for="capture-type">Manual capture page type</label>
     <select id="capture-type">
       <option value="market-player-list">Market player list</option>
       <option value="priceranges">Price ranges</option>
       <option value="market">Market index</option>
     </select>
     <button id="capture" type="button">Capture FUTBIN</button>
-    <label for="interval">Auto interval (seconds; minimum 60)</label>
+    <label for="interval">Time between scheduled source captures (seconds; minimum 60)</label>
     <input id="interval" type="number" min="60" max="86400" step="1" value="300">
     <button id="start-auto" type="button">Start Auto Capture</button>
     <button id="stop-auto" class="secondary" type="button">Stop Auto Capture</button>
     <dl aria-live="polite">
       <dt>Status</dt><dd id="auto-status">Stopped</dd>
       <dt>Interval</dt><dd id="interval-status">5 min</dd>
+      <dt>Current source</dt><dd id="current-source">—</dd>
+      <dt>Next source</dt><dd id="next-source">—</dd>
       <dt>Last capture</dt><dd id="last-capture">—</dd>
+      <dt>Duration</dt><dd id="last-duration">—</dd>
       <dt>Last result</dt><dd id="last-result">—</dd>
       <dt>Records</dt><dd id="records">0</dd>
       <dt>Rejected</dt><dd id="rejected">0</dd>
     </dl>
+    <strong>Per-source status</strong>
+    <ul id="source-status" aria-live="polite"></ul>
+    <strong>Backend persisted status</strong>
+    <ul id="backend-status" aria-live="polite"><li>Loading…</li></ul>
     <div id="message" role="status" aria-live="polite">Ready.</div>
     <script src="popup.js"></script>
   </body>

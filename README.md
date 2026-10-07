@@ -28,9 +28,9 @@ python scripts/run_api.py
 
 The API is at `http://127.0.0.1:8000/`; `/health` reports API process health and `/health/db` checks PostgreSQL connectivity. OpenAPI docs are at `/docs`.
 
-## Automatic market collector (M2.1 and M2.2)
+## Automatic market collector (M2.1–M2.3)
 
-The unpacked Chrome MV3 extension captures the current DOM only from the currently open, explicitly selected FUTBIN FC27 page. It reads `document.documentElement.outerHTML` and sends the HTML and capture metadata through its service worker to the local API. The backend validates the exact supported URL and timestamp, parses with the existing parser, records capture quality/rejections, and persists accepted records to PostgreSQL. The backend never requests FUTBIN.
+The unpacked Chrome MV3 extension captures the current DOM from the supported FUTBIN FC27 pages. It reads `document.documentElement.outerHTML` and sends the HTML and capture metadata through its service worker to the local API. The backend validates the exact supported URL and timestamp, parses with the existing parser, records capture quality/rejections, and persists accepted records to PostgreSQL. The backend never requests FUTBIN.
 
 Start the API on loopback (the collector expects this address):
 
@@ -43,10 +43,10 @@ Install the extension in Chrome:
 1. Open `chrome://extensions` and enable **Developer mode**.
 2. Choose **Load unpacked** and select the repository's `collector` directory.
 3. Open the FUTBIN FC27 page you intend to capture normally and wait for its content to render.
-4. In the extension popup select **Market player list**, **Price ranges**, or **Market index**. Open the matching FUTBIN page (`/27/market-player-list`, `/27/priceranges`, or `/27/market`). Use **Capture FUTBIN** for one capture, or set an interval (minimum 60 seconds; default 300 seconds) and choose **Start auto capture**. Auto mode captures immediately, then uses Chrome alarms while the matching page is active. Choose **Stop auto capture** to disable it. The extension does not navigate between pages.
-5. The popup reports the latest capture result and accepted/rejected row counts. `GET /api/collector/futbin/market-player-list/status` reports the latest successful and failed captures. The backend generates `observed_at`; browser `captured_at` is retained separately.
+4. In the extension popup, **Capture FUTBIN** manually captures the selected page type from the currently open matching page. To start autonomous collection, open any one of the three supported pages and choose **Start auto capture**. The extension cycles through `/27/market-player-list`, `/27/priceranges`, and `/27/market` in that fixed order, navigating only among these exact URLs. The configured interval (minimum 60 seconds; default 300 seconds) is the gap between capture attempts, so each source is visited once per three steps. Choose **Stop auto capture** to stop the queue. Manual capture remains available independently.
+5. The popup reports running/stopped state, current/next source, next scheduled time, per-source last success/failure, duration, accepted/rejected rows, quality validity, and errors. `GET /api/collector/futbin/monitoring/status` reports persisted last-success/last-failure quality details per source; the legacy `GET /api/collector/futbin/market-player-list/status` remains available. The backend generates `observed_at`; browser `captured_at` is retained separately.
 
-The backend accepts only the three listed FUTBIN URLs, HTML up to 15 million characters, and timezone-aware capture timestamps from the last 24 hours (with five minutes of future clock skew). Low-quality and parser-error captures are recorded for diagnostics, but their market rows are not persisted. Valid captures preserve accepted records and row rejection metrics. Each capture has a UUID; retrying the same capture ID is idempotent, while a new capture ID creates a new history point even when values match. Chrome alarms are browser-managed and may not fire at exact wall-clock intervals.
+The backend accepts only the three listed FUTBIN URLs, HTML up to 15 million characters, and timezone-aware capture timestamps from the last 24 hours (with five minutes of future clock skew). Low-quality and parser-error captures are recorded for diagnostics, but their market rows are not persisted. Valid captures preserve accepted records and row rejection metrics. Each capture has a UUID; retrying the same capture ID is idempotent, while a new capture ID creates a new history point even when values match. The extension makes one bounded retry for network errors and HTTP 5xx responses using the same capture ID; it does not retry HTTP 429 or validation failures. A source failure is recorded before the queue moves on. Chrome alarms are browser-managed and may not fire at exact wall-clock intervals.
 
 Capture requests go to the corresponding local endpoint:
 
@@ -92,4 +92,4 @@ The provider returns four fixed PC observations with stable UTC timestamps. The 
 
 ## Project stage
 
-**M2.1 and M2.2 — complete.** M2.1 live end-to-end verification confirmed 120 parsed records with no rejected rows and 240 persisted market snapshots across two capture runs. M2.2 adds fixture-driven parsing and PostgreSQL persistence for `/27/priceranges` and `/27/market`. All collection remains restricted to the supported page currently open in the user's browser. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for architecture and status.
+**M2.1, M2.2, and M2.3 — implemented and verified.** M2.3 adds a persistent extension schedule that rotates the three whitelisted pages, per-source monitoring, conservative idempotent retries, and a backend monitoring endpoint without a schema migration. Full PostgreSQL-enabled suite: 83 passed, 0 skipped. Collection remains limited to the three supported pages and runs through the user's browser and local API. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for architecture and status.

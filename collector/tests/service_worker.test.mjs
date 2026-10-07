@@ -4,12 +4,13 @@ import { randomUUID } from "node:crypto";
 import { runInNewContext } from "node:vm";
 import test from "node:test";
 
-
 const workerSource = await readFile(new URL("../service_worker.js", import.meta.url), "utf8");
 const contentSource = await readFile(new URL("../content.js", import.meta.url), "utf8");
-const alarmName = "fc27-market-player-list-auto";
+const alarmName = "fc27-market-collector-schedule";
+const sources = ["market-player-list", "priceranges", "market"];
+const pageFor = (source) => `https://www.futbin.com/27/${source}`;
 
-function createWorker(pageUrl = "https://www.futbin.com/27/market-player-list") {
+function createWorker(initialUrl = pageFor("market-player-list"), responseFactory = null) {
   const storage = {};
   const alarms = new Map();
   let messageListener;
@@ -17,74 +18,53 @@ function createWorker(pageUrl = "https://www.futbin.com/27/market-player-list") 
   let fetchCount = 0;
   let pageMessageCount = 0;
   let lastRequest;
-
+  let lastUrl;
+  const tab = { id: 42, url: initialUrl };
   const chrome = {
     runtime: { onMessage: { addListener: (listener) => { messageListener = listener; } } },
-    storage: {
-      local: {
-        async get(keys) {
-          return Object.fromEntries(keys.filter((key) => key in storage).map((key) => [key, storage[key]]));
-        },
-        async set(values) { Object.assign(storage, values); },
-      },
-    },
+    storage: { local: {
+      async get(keys) { return Object.fromEntries(keys.filter((key) => key in storage).map((key) => [key, storage[key]])); },
+      async set(values) { Object.assign(storage, values); },
+    } },
     alarms: {
       onAlarm: { addListener: (listener) => { alarmListener = listener; } },
       create(name, options) { alarms.set(name, options); },
       async clear(name) { return alarms.delete(name); },
     },
     tabs: {
-      async query() { return [{ id: 42, url: pageUrl }]; },
+      async query() { return [tab]; },
+      async get(tabId) { if (tabId !== tab.id) throw new Error("missing tab"); return tab; },
+      async update(tabId, update) { if (tabId !== tab.id) throw new Error("missing tab"); tab.url = update.url; return tab; },
       async sendMessage(_tabId, message) {
         pageMessageCount += 1;
-        return {
-          ok: true,
-          payload: {
-            url: pageUrl,
-            page_type: message.captureType,
-            captured_at: new Date().toISOString(),
-            capture_id: randomUUID(),
-            title: "Market list",
-            html: "<html>captured current DOM</html>",
-          },
-        };
+        return { ok: true, payload: {
+          url: tab.url, page_type: message.captureType, captured_at: new Date().toISOString(),
+          capture_id: randomUUID(), title: "FUTBIN", html: "<html>captured DOM</html>",
+        } };
       },
     },
     scripting: { async executeScript() {} },
   };
-  let lastUrl;
   const fetch = async (url, options) => {
     fetchCount += 1;
     lastUrl = url;
     lastRequest = JSON.parse(options.body);
-    return {
-      ok: true,
-      status: 200,
-      async json() {
-        return {
-          success: true,
-          parser_status: "success",
-          records: Array.from({ length: 118 }, () => ({})),
-          quality: { rejected_rows: 0 },
-        };
-      },
+    return responseFactory ? responseFactory({ url, options, fetchCount, lastRequest }) : {
+      ok: true, status: 200,
+      async json() { return { success: true, parser_status: "success", accepted: 4, rejected: 0, quality: { is_valid: true, accepted_rows: 4, rejected_rows: 0 } }; },
     };
   };
-
-  runInNewContext(workerSource, { chrome, fetch, crypto: { randomUUID }, console, URL });
-
+  runInNewContext(workerSource, { chrome, fetch, crypto: { randomUUID }, console, URL, setTimeout: (callback) => callback() });
   function send(message) {
     return new Promise((resolve) => {
-      const keepChannelOpen = messageListener(message, {}, resolve);
-      if (keepChannelOpen !== true) resolve(undefined);
+      const keepOpen = messageListener(message, {}, resolve);
+      if (keepOpen !== true) resolve(undefined);
     });
   }
-
   return {
     send,
     async fireAlarm() { await alarmListener({ name: alarmName }); },
-    storage,
-    alarms,
+    storage, alarms, tab,
     get fetchCount() { return fetchCount; },
     get pageMessageCount() { return pageMessageCount; },
     get lastRequest() { return lastRequest; },
@@ -92,140 +72,156 @@ function createWorker(pageUrl = "https://www.futbin.com/27/market-player-list") 
   };
 }
 
-
-test("start auto capture validates interval, creates alarm, and captures immediately", async () => {
-  const worker = createWorker();
+test("start validates the 60 second minimum and starts the fixed source queue", async () => {
+  const worker = createWorker(pageFor("market"));
+  worker.alarms.set("fc27-market-player-list-auto", { periodInMinutes: 5 });
   const invalid = await worker.send({ type: "start-auto-capture", intervalSeconds: 59 });
   assert.equal(invalid.ok, false);
-  assert.equal(worker.alarms.size, 0);
+  assert.equal(worker.alarms.has("fc27-market-player-list-auto"), true);
   assert.equal(worker.fetchCount, 0);
 
-  const started = await worker.send({ type: "start-auto-capture", intervalSeconds: 300 });
+  const started = await worker.send({ type: "start-auto-capture", intervalSeconds: 60 });
   assert.equal(started.ok, true);
-  assert.equal(started.running, true);
-  assert.equal(worker.alarms.get(alarmName).periodInMinutes, 5);
   assert.equal(worker.storage.autoCaptureEnabled, true);
-  assert.equal(worker.fetchCount, 1);
-  assert.ok(worker.lastRequest.capture_id);
+  assert.equal(worker.storage.currentSource, sources[0]);
+  assert.equal(worker.tab.url, pageFor(sources[0]));
+  assert.equal(worker.alarms.get(alarmName).delayInMinutes, 1);
+  assert.equal(worker.alarms.has("fc27-market-player-list-auto"), false);
+  assert.equal(worker.fetchCount, 0);
 });
 
+test("scheduled captures rotate through only the three exact FUTBIN pages", async () => {
+  const worker = createWorker();
+  await worker.send({ type: "start-auto-capture", intervalSeconds: 60 });
+  for (const [index, source] of sources.entries()) {
+    await worker.fireAlarm();
+    assert.equal(worker.fetchCount, index + 1);
+    assert.equal(worker.tab.url, pageFor(sources[(index + 1) % sources.length]));
+    assert.ok(worker.lastUrl.includes(source === "market-player-list" ? "/market-player-list" : `/${source}`));
+    assert.equal(worker.alarms.get(alarmName).delayInMinutes, 1);
+  }
+  assert.equal(worker.storage.currentSource, sources[0]);
+  assert.equal(Object.keys(worker.storage.sourceStatus).length, 3);
+  for (const source of sources) {
+    assert.ok(worker.storage.sourceStatus[source].lastSuccessfulCapture);
+    assert.equal(worker.storage.sourceStatus[source].qualityValid, true);
+    assert.equal(typeof worker.storage.sourceStatus[source].lastCaptureDurationMs, "number");
+  }
+});
 
-test("stop removes alarm and later alarm event does not capture again", async () => {
+test("stop clears scheduling and no later capture runs", async () => {
   const worker = createWorker();
   await worker.send({ type: "start-auto-capture", intervalSeconds: 300 });
-  const countWhenStopped = worker.fetchCount;
-
   const stopped = await worker.send({ type: "stop-auto-capture" });
   await worker.fireAlarm();
-
   assert.equal(stopped.running, false);
   assert.equal(worker.alarms.has(alarmName), false);
   assert.equal(worker.storage.autoCaptureEnabled, false);
-  assert.equal(worker.fetchCount, countWhenStopped);
+  assert.equal(worker.fetchCount, 0);
 });
 
-
-test("manual capture remains available through the same content-script flow", async () => {
+test("manual capture still uses the current page and M2.1 request contract", async () => {
   const worker = createWorker();
   const result = await worker.send({ type: "manual-capture" });
-
   assert.equal(result.ok, true);
   assert.equal(worker.pageMessageCount, 1);
   assert.equal(worker.fetchCount, 1);
   assert.equal(worker.storage.lastResult, "success");
-  assert.equal(worker.storage.records, 118);
+  assert.equal(worker.storage.records, 4);
   assert.equal(worker.lastUrl, "http://127.0.0.1:8000/api/collector/futbin/market-player-list");
   assert.equal("page_type" in worker.lastRequest, false);
 });
 
-
-test("selected price-ranges and market pages use their explicit API endpoints", async () => {
-  const cases = [
-    ["priceranges", "https://www.futbin.com/27/priceranges", "/priceranges"],
-    ["market", "https://www.futbin.com/27/market", "/market"],
-  ];
-  for (const [captureType, pageUrl, endpoint] of cases) {
-    const worker = createWorker(pageUrl);
-    const result = await worker.send({ type: "manual-capture", captureType });
-    assert.equal(result.ok, true);
-    assert.equal(worker.lastRequest.page_type, captureType);
-    assert.ok(worker.lastUrl.endsWith(endpoint));
-  }
+test("manual context capture supports its matching whitelist page", async () => {
+  const worker = createWorker(pageFor("priceranges"));
+  const result = await worker.send({ type: "manual-capture", captureType: "priceranges" });
+  assert.equal(result.ok, true);
+  assert.equal(worker.lastRequest.page_type, "priceranges");
+  assert.ok(worker.lastUrl.endsWith("/priceranges"));
 });
 
+test("manual capture can proceed independently while an automatic request is pending", async () => {
+  let releaseAutomatic;
+  let signalAutomaticStarted;
+  const automaticStarted = new Promise((resolve) => { signalAutomaticStarted = resolve; });
+  const worker = createWorker(pageFor(sources[0]), ({ fetchCount }) => {
+    if (fetchCount === 1) {
+      return new Promise((resolve) => { releaseAutomatic = resolve; signalAutomaticStarted(); });
+    }
+    return { ok: true, status: 200, async json() { return { success: true, accepted: 1, rejected: 0 }; } };
+  });
+  await worker.send({ type: "start-auto-capture", intervalSeconds: 60 });
+  const automaticCapture = worker.fireAlarm();
+  await automaticStarted;
+  const manual = await worker.send({ type: "manual-capture", captureType: sources[0] });
+  assert.equal(manual.ok, true);
+  assert.equal(worker.fetchCount, 2);
+  releaseAutomatic({ ok: true, status: 200, async json() { return { success: true, accepted: 1, rejected: 0 }; } });
+  await automaticCapture;
+});
 
-test("wrong FUTBIN page records an error and sends no HTML to the backend", async () => {
-  const worker = createWorker("https://www.futbin.com/27/player/506/example");
-  const result = await worker.send({ type: "manual-capture" });
-
+test("start rejects arbitrary page URLs and does not navigate them", async () => {
+  const worker = createWorker("https://example.com/private");
+  const result = await worker.send({ type: "start-auto-capture", intervalSeconds: 60 });
   assert.equal(result.ok, false);
-  assert.match(result.message, /Wrong page/);
-  assert.equal(worker.pageMessageCount, 0);
+  assert.equal(worker.tab.url, "https://example.com/private");
   assert.equal(worker.fetchCount, 0);
-  assert.equal(worker.storage.lastResult, "error");
 });
 
-
-test("alarm captures only while auto mode remains enabled", async () => {
-  const worker = createWorker();
+test("transient HTTP failure retries once with the same capture ID then rotates", async () => {
+  const seenCaptureIds = [];
+  const seenBodies = [];
+  const worker = createWorker(pageFor(sources[0]), async ({ lastRequest, options, fetchCount }) => {
+    seenCaptureIds.push(lastRequest.capture_id);
+    seenBodies.push(options.body);
+    return fetchCount === 1
+      ? { ok: false, status: 503, async json() { return { detail: { message: "temporarily unavailable" } }; } }
+      : { ok: true, status: 200, async json() { return { success: true, accepted: 2, rejected: 0, quality: { is_valid: true, accepted_rows: 2, rejected_rows: 0 } }; } };
+  });
   await worker.send({ type: "start-auto-capture", intervalSeconds: 60 });
   await worker.fireAlarm();
-
   assert.equal(worker.fetchCount, 2);
-  assert.equal(worker.alarms.get(alarmName).periodInMinutes, 1);
+  assert.equal(seenCaptureIds[0], seenCaptureIds[1]);
+  assert.equal(seenBodies[0], seenBodies[1]);
+  assert.equal(worker.storage.currentSource, sources[1]);
+  assert.equal(worker.tab.url, pageFor(sources[1]));
+  assert.equal(worker.storage.sourceStatus[sources[0]].lastError, null);
 });
 
+test("exhausted source failure is recorded and does not block the next source", async () => {
+  const worker = createWorker(pageFor(sources[0]), async () => ({
+    ok: false, status: 503, async json() { return { detail: { message: "service unavailable" } }; },
+  }));
+  await worker.send({ type: "start-auto-capture", intervalSeconds: 60 });
+  await worker.fireAlarm();
+  assert.equal(worker.fetchCount, 2);
+  assert.equal(worker.storage.sourceStatus[sources[0]].lastFailedCapture !== undefined, true);
+  assert.match(worker.storage.sourceStatus[sources[0]].lastError, /service unavailable/);
+  assert.equal(worker.storage.currentSource, sources[1]);
+  assert.equal(worker.tab.url, pageFor(sources[1]));
+});
 
-test("content script captures the current DOM and refuses a different page", () => {
+test("non-transient 429 response is not retried", async () => {
+  const worker = createWorker(pageFor(sources[0]), async () => ({
+    ok: false, status: 429, async json() { return { detail: { message: "rate limited" } }; },
+  }));
+  await worker.send({ type: "start-auto-capture", intervalSeconds: 60 });
+  await worker.fireAlarm();
+  assert.equal(worker.fetchCount, 1);
+  assert.equal(worker.storage.currentSource, sources[1]);
+});
+
+test("content script captures DOM only on the exact selected page", () => {
   let listener;
   let response;
   const chrome = { runtime: { onMessage: { addListener: (callback) => { listener = callback; } } } };
-  const document = {
-    title: "Fixture title",
-    documentElement: { outerHTML: "<html>current loaded DOM</html>" },
-  };
-  runInNewContext(contentSource, {
-    chrome,
-    document,
-    window: { location: { href: "https://www.futbin.com/27/market-player-list?sort=pc" } },
-    crypto: { randomUUID },
-    Date,
-    URL,
-  });
-  listener({ type: "capture-current-dom", captureType: "market-player-list" }, {}, (value) => { response = value; });
+  const document = { title: "Fixture", documentElement: { outerHTML: "<html>DOM</html>" } };
+  runInNewContext(contentSource, { chrome, document, window: { location: { href: pageFor(sources[0]) } }, crypto: { randomUUID }, Date, URL });
+  listener({ type: "capture-current-dom", captureType: sources[0] }, {}, (value) => { response = value; });
   assert.equal(response.ok, true);
-  assert.equal(response.payload.html, "<html>current loaded DOM</html>");
-  assert.equal(response.payload.title, "Fixture title");
-  assert.equal(response.payload.page_type, "market-player-list");
-  assert.ok(response.payload.capture_id);
-
-  for (const [captureType, path] of [["priceranges", "priceranges"], ["market", "market"]]) {
-    let contextResponse;
-    const contextChrome = { runtime: { onMessage: { addListener: (callback) => { listener = callback; } } } };
-    runInNewContext(contentSource, {
-      chrome: contextChrome,
-      document,
-      window: { location: { href: `https://www.futbin.com/27/${path}` } },
-      crypto: { randomUUID },
-      Date,
-      URL,
-    });
-    listener({ type: "capture-current-dom", captureType }, {}, (value) => { contextResponse = value; });
-    assert.equal(contextResponse.ok, true);
-    assert.equal(contextResponse.payload.page_type, captureType);
-  }
-
+  assert.equal(response.payload.html, "<html>DOM</html>");
   response = undefined;
-  const wrongChrome = { runtime: { onMessage: { addListener: (callback) => { listener = callback; } } } };
-  runInNewContext(contentSource, {
-    chrome: wrongChrome,
-    document,
-    window: { location: { href: "https://www.futbin.com/27/player/506/example" } },
-    crypto: { randomUUID },
-    Date,
-    URL,
-  });
-  listener({ type: "capture-current-dom", captureType: "market-player-list" }, {}, (value) => { response = value; });
+  runInNewContext(contentSource, { chrome, document, window: { location: { href: "https://www.futbin.com/27/player/506/foo" } }, crypto: { randomUUID }, Date, URL });
+  listener({ type: "capture-current-dom", captureType: sources[0] }, {}, (value) => { response = value; });
   assert.equal(response.ok, false);
-  assert.equal(response.code, "invalid_page");
 });

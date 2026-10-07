@@ -2,7 +2,7 @@
 
 ## Current milestone
 
-**M2.2 — Automatic Market Context Collector**
+**M2.3 — Collector Orchestration & Monitoring**
 
 ## Completed
 
@@ -20,11 +20,15 @@
 - Offline FUTBIN FC27 page parsers and parser-quality reports; source rows are retained/rejected with diagnostics, and low-quality snapshots are marked invalid.
 - Local FastAPI capture endpoint for `/27/market-player-list` and a manual Chrome Manifest V3 extension that sends the currently open page's `outerHTML` through its service worker.
 - The capture endpoint validates URL, timezone-aware/fresh capture time, and HTML size; valid accepted market-list rows and capture quality telemetry are persisted to PostgreSQL.
-- Added an unpacked Chrome MV3 extension auto-capture mode with configurable 60–86400 second interval (default 300), immediate first capture, start/stop controls, and browser alarm scheduling. Manual capture remains available.
-- Extended the same capture path with explicit page selection for `/27/priceranges` and `/27/market`; capture only accepts the matching already-open page and does not navigate.
+- M2.1 first added an unpacked Chrome MV3 extension auto-capture mode with configurable 60–86400 second interval (default 300), start/stop controls, and browser alarm scheduling. M2.3 replaced the single-source timer with the three-source queue below; its first scheduled capture occurs after the configured interval. Manual capture remains available.
+- M2.2 extended the capture path with explicit page selection for `/27/priceranges` and `/27/market`; manual capture still requires a matching open page. M2.3 adds scheduled navigation among only those supported URLs.
 - Added `POST /api/collector/futbin/priceranges` and `POST /api/collector/futbin/market`, reusing the existing offline parsers and `ParseReport` quality contract. The M2.1 endpoint/request contract remains compatible.
 - Added PostgreSQL capture-run telemetry plus normalized price-range event, platform market-index snapshot, intraday/daily point, and top-mover tables. Source `updated_on` dates and graph `point_at` times remain distinct from backend `observed_at`.
 - Capture UUID uniqueness makes exact delivery retries idempotent without deduplicating later captures with unchanged values. Partial valid captures persist accepted rows with rejection diagnostics; invalid-quality captures persist telemetry only.
+- Added an extension-owned fixed source queue for `/27/market-player-list`, `/27/priceranges`, and `/27/market`, with an interval of at least 60 seconds between attempts. It navigates only between those exact FUTBIN URLs and continues to the next source after an isolated failure.
+- Automatic collection retries network failures and HTTP 5xx responses once using the same capture UUID. HTTP 429 and validation/parser failures are not retried. Existing manual capture remains available and the M2.1 request contract is unchanged.
+- Extension status includes running/stopped, current and next source/time, per-source last success/failure, duration, accepted/rejected counts, quality validity, and errors. Added `/api/collector/futbin/monitoring/status` to read last successful/failed persisted run details per source from existing capture telemetry.
+- No database schema migration was needed; collection schedule/runtime and capture duration are extension-local, while persisted quality/run state uses the existing M2.1/M2.2 capture tables.
 - Added capture-run and market-player-snapshot persistence, keyed by capture UUID and unique per player/platform within each capture. Retries of the same capture ID are idempotent; new capture IDs retain repeated prices as history.
 - Invalid-quality and parser-error captures retain run status and diagnostics but do not store market rows. Backend receipt time is stored as `observed_at` separately from browser `captured_at`.
 - Added capture status endpoint and PostgreSQL-only integration tests for valid, repeated, partial, invalid-quality, and duplicate capture scenarios.
@@ -34,11 +38,12 @@
 - M2.1 end-to-end verification completed: `pytest` 74 passed, 0 skipped; Alembic revision `0003_market_player_capture`. Live Chrome capture returned 120 records and 0 rejected rows; PostgreSQL contained 240 `market_player_snapshots` across 2 runs.
 - M2.2 PostgreSQL migration `0004_market_context_data` applied; current head is `0004_market_context_data`.
 - Full suite with `TEST_DATABASE_URL` set to `DATABASE_URL`: 83 passed, 0 skipped. This includes PostgreSQL integration tests for price ranges, market-index platform/history series, partial and invalid quality reports, and capture retry idempotency.
+- M2.3 full PostgreSQL-enabled suite: 83 passed, 0 skipped. Extension tests cover scheduling, source rotation, start/stop, manual capture compatibility, exact URL allowlisting, one same-UUID retry for transient failure, 429 non-retry, failed-source isolation, and per-source status. PostgreSQL tests exercise persisted monitoring status.
 - Mocked Chrome tests cover all three page types; no live FUTBIN network request is made by tests. `git diff --check` passes.
 
 ## Next milestone
 
-**Next milestone — to be defined after M2.2 review.**
+**Next milestone — to be defined after M2.3 review.**
 
 ## Architecture decisions
 
@@ -52,10 +57,10 @@
 - PostgreSQL integration tests use the explicitly configured `TEST_DATABASE_URL`; no SQLite approximation is used.
 - Local `.env` is loaded by the central configuration module for both the API and Alembic; explicit process environment variables take precedence.
 - The browser extension is a thin capture surface: a content script reads `document.documentElement.outerHTML`; the service worker sends the snapshot to the loopback API and never parses HTML. Parsing and quality decisions stay in Python.
-- M2.1 automatic collection applies to the active, manually opened FUTBIN market player-list page; M2.2 extends explicit capture to the active price-ranges and market-index pages. Collection does not navigate, fetch FUTBIN from the backend, or bypass access controls. Browser alarms are best-effort, not exact-time scheduling.
+- Automatic collection begins only from a supported FUTBIN tab, then rotates the fixed source list in that tab. It navigates only to the three hardcoded supported URLs, never fetches FUTBIN from the backend, and does not bypass access controls. Browser alarms are best-effort, not exact-time scheduling.
 - PostgreSQL stores capture run telemetry separately from normalized market-list rows. `captured_at` is client-reported context; server-generated `observed_at` anchors history. Capture UUID makes delivery retry safe without collapsing distinct captures with the same prices.
 - Market-context parsing remains source-specific and outside persistence. `price_range_events` preserve the parser's player/rating/position/version and old/new bounds plus FUTBIN's `updated_on`; market-index snapshots keep platform summary values, and point rows retain series type, ordinal, timestamp, and value.
-- The shared extension offers an explicit page type and sends captures only to the matching endpoint. It never changes page location; automatic mode observes whichever selected page is currently open.
+- Manual extension capture uses an explicit page type and only posts from the matching whitelisted page. Scheduled mode navigates its selected tab among the three hardcoded FUTBIN source URLs; it never navigates to arbitrary URLs.
 - `scripts/run_api.py` starts Uvicorn with a selector event loop so async psycopg works on Windows without relying on deprecated global loop policies.
 
 ## Deliberately deferred

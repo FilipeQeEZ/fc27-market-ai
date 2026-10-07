@@ -21,6 +21,9 @@ from app.services.market_context_capture import MarketContextCaptureService
 from app.services.market_player_capture import MarketPlayerCaptureService
 from app.schemas.collector import (
     CaptureStatusItemResponse,
+    CollectorMonitoringResponse,
+    CollectorRunStatusResponse,
+    CollectorSourceMonitoringResponse,
     MarketPlayerCaptureStatusResponse,
     MarketPlayerListCaptureRequest,
     MarketPlayerListCaptureResponse,
@@ -44,6 +47,12 @@ def get_market_context_capture_service(
     session: AsyncSession = Depends(get_db_session),
 ) -> MarketContextCaptureService:
     return MarketContextCaptureService(MarketContextRepository(session))
+
+
+def get_market_context_repository(
+    session: AsyncSession = Depends(get_db_session),
+) -> MarketContextRepository:
+    return MarketContextRepository(session)
 
 
 def _is_supported_market_player_list_url(value: str) -> bool:
@@ -167,6 +176,46 @@ async def market_player_capture_status(
         last_successful_capture=_status_item(successful) if successful else None,
         last_failed_capture=_status_item(failed) if failed else None,
     )
+
+
+@router.get("/monitoring/status", response_model=CollectorMonitoringResponse)
+async def collector_monitoring_status(
+    player_service: MarketPlayerCaptureService = Depends(get_market_player_capture_service),
+    context_repository: MarketContextRepository = Depends(get_market_context_repository),
+) -> CollectorMonitoringResponse:
+    player_success, player_failed = await player_service.monitoring_status()
+    ranges_success, ranges_failed = await context_repository.monitoring_status("priceranges")
+    market_success, market_failed = await context_repository.monitoring_status("market")
+
+    def as_run(item):
+        if item is None:
+            return None
+        return CollectorRunStatusResponse(
+            capture_id=item.capture_id,
+            captured_at=item.captured_at,
+            observed_at=item.observed_at,
+            status=item.status,
+            quality_valid=item.quality_valid,
+            accepted_rows=item.accepted_rows,
+            rejected_rows=item.rejected_rows,
+            parsed_records=item.parsed_records,
+            error_message=item.error_message,
+        )
+
+    return CollectorMonitoringResponse(sources={
+        "market-player-list": CollectorSourceMonitoringResponse(
+            last_successful_capture=as_run(player_success),
+            last_failed_capture=as_run(player_failed),
+        ),
+        "priceranges": CollectorSourceMonitoringResponse(
+            last_successful_capture=as_run(ranges_success),
+            last_failed_capture=as_run(ranges_failed),
+        ),
+        "market": CollectorSourceMonitoringResponse(
+            last_successful_capture=as_run(market_success),
+            last_failed_capture=as_run(market_failed),
+        ),
+    })
 
 
 @router.post("/priceranges", response_model=MarketContextCaptureResponse)

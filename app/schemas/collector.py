@@ -114,3 +114,24 @@ class CaptureStatusItemResponse(BaseModel):
 class MarketPlayerCaptureStatusResponse(BaseModel):
     last_successful_capture: CaptureStatusItemResponse | None
     last_failed_capture: CaptureStatusItemResponse | None
+
+
+class CollectorRunStatusResponse(BaseModel):
+    capture_id: UUID
+    captured_at: datetime
+    observed_at: datetime
+    status: Literal["success", "invalid_quality", "parser_error"]
+    quality_valid: bool | None
+    accepted_rows: int
+    rejected_rows: int
+    parsed_records: int
+    error_message: str | None
+
+
+class CollectorSourceMonitoringResponse(BaseModel):
+    last_successful_capture: CollectorRunStatusResponse | None
+    last_failed_capture: CollectorRunStatusResponse | None
+
+
+class CollectorMonitoringResponse(BaseModel):
+    sources: dict[Literal["market-player-list", "priceranges", "market"], CollectorSourceMonitoringResponse]

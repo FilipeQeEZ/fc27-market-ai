@@ -69,6 +69,11 @@ async def _post(endpoint: str, payload: dict[str, object]):
         return await client.post(endpoint, json=payload)
 
 
+async def _get(endpoint: str):
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        return await client.get(endpoint)
+
+
 def _override_db(sessions) -> None:
     async def override_session():
         async with sessions() as session:
@@ -118,6 +123,14 @@ def test_price_ranges_partial_rows_persist_and_retry_is_idempotent() -> None:
             assert result["persisted"] is True
             assert replay.json()["persistence_status"] == "duplicate_capture"
             assert replay.json()["observed_at"] == result["observed_at"]
+
+            monitoring = await _get("/api/collector/futbin/monitoring/status")
+            assert monitoring.status_code == 200
+            source_status = monitoring.json()["sources"]["priceranges"]
+            assert source_status["last_successful_capture"]["capture_id"] == str(capture_id)
+            assert source_status["last_successful_capture"]["accepted_rows"] == result["quality"]["accepted_rows"]
+            assert source_status["last_successful_capture"]["rejected_rows"] == 1
+            assert source_status["last_failed_capture"] is None
 
             async with sessions() as session:
                 events = (
