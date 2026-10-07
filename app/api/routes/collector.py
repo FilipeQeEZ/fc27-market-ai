@@ -8,10 +8,16 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db_session
+from app.models.market_context import MarketContextPage
 from app.models.market_data import MarketPlayerCaptureStatus
 from app.parsers._futbin_values import FutbinHtmlParseError
+from app.parsers.futbin_market_index import parse_market_index
 from app.parsers.futbin_market_player_list import parse_market_player_list
+from app.parsers.futbin_price_ranges import parse_price_ranges
+from app.repositories.market_context import MarketContextRepository
 from app.repositories.market_player_snapshots import MarketPlayerSnapshotRepository
+from app.schemas.collector import MarketContextCaptureRequest, MarketContextCaptureResponse
+from app.services.market_context_capture import MarketContextCaptureService
 from app.services.market_player_capture import MarketPlayerCaptureService
 from app.schemas.collector import (
     CaptureStatusItemResponse,
@@ -32,6 +38,12 @@ def get_market_player_capture_service(
     session: AsyncSession = Depends(get_db_session),
 ) -> MarketPlayerCaptureService:
     return MarketPlayerCaptureService(MarketPlayerSnapshotRepository(session))
+
+
+def get_market_context_capture_service(
+    session: AsyncSession = Depends(get_db_session),
+) -> MarketContextCaptureService:
+    return MarketContextCaptureService(MarketContextRepository(session))
 
 
 def _is_supported_market_player_list_url(value: str) -> bool:
@@ -155,6 +167,134 @@ async def market_player_capture_status(
         last_successful_capture=_status_item(successful) if successful else None,
         last_failed_capture=_status_item(failed) if failed else None,
     )
+
+
+@router.post("/priceranges", response_model=MarketContextCaptureResponse)
+async def capture_price_ranges(
+    payload: MarketContextCaptureRequest,
+    service: MarketContextCaptureService = Depends(get_market_context_capture_service),
+) -> MarketContextCaptureResponse:
+    return await _capture_market_context(payload, expected_page_type="priceranges", service=service)
+
+
+@router.post("/market", response_model=MarketContextCaptureResponse)
+async def capture_market_index(
+    payload: MarketContextCaptureRequest,
+    service: MarketContextCaptureService = Depends(get_market_context_capture_service),
+) -> MarketContextCaptureResponse:
+    return await _capture_market_context(payload, expected_page_type="market", service=service)
+
+
+async def _capture_market_context(
+    payload: MarketContextCaptureRequest,
+    *,
+    expected_page_type: MarketContextPage,
+    service: MarketContextCaptureService,
+) -> MarketContextCaptureResponse:
+    if payload.page_type != expected_page_type:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "page_type_mismatch",
+                "message": f"This endpoint accepts page_type={expected_page_type!r} only",
+            },
+        )
+    expected_path = f"/27/{expected_page_type}"
+    if not _is_supported_context_url(payload.url, expected_path):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "invalid_page",
+                "message": f"Only https://www.futbin.com{expected_path} is supported",
+            },
+        )
+    _validate_capture_time(payload.captured_at)
+    observed_at = datetime.now(timezone.utc)
+
+    try:
+        if expected_page_type == "priceranges":
+            report = parse_price_ranges(payload.html, observed_at=observed_at)
+            result = await service.persist_price_ranges(
+                capture_id=payload.capture_id,
+                url=payload.url,
+                title=payload.title,
+                captured_at=payload.captured_at,
+                observed_at=observed_at,
+                report=report,
+            )
+        else:
+            report = parse_market_index(payload.html, observed_at=observed_at)
+            result = await service.persist_market_index(
+                capture_id=payload.capture_id,
+                url=payload.url,
+                title=payload.title,
+                captured_at=payload.captured_at,
+                observed_at=observed_at,
+                report=report,
+            )
+    except FutbinHtmlParseError as error:
+        await service.persist_parser_failure(
+            capture_id=payload.capture_id,
+            page_type=expected_page_type,
+            url=payload.url,
+            title=payload.title,
+            captured_at=payload.captured_at,
+            observed_at=observed_at,
+            error_message=str(error),
+        )
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "parser_error", "message": str(error)},
+        ) from error
+
+    quality = report.quality
+    return MarketContextCaptureResponse(
+        page_type=expected_page_type,
+        url=payload.url,
+        captured_at=payload.captured_at,
+        title=payload.title,
+        parser_status="success" if quality.is_valid else "invalid_quality",
+        quality=ParseQualityResponse(
+            is_valid=quality.is_valid,
+            total_rows=quality.total_rows,
+            accepted_rows=quality.accepted_rows,
+            rejected_rows=quality.rejected_rows,
+            rejections=[
+                RejectedRowResponse(row_number=item.row_number, reason=item.reason)
+                for item in quality.rejections
+            ],
+        ),
+        success=quality.is_valid,
+        capture_id=payload.capture_id,
+        observed_at=result.observed_at,
+        parsed_records=len(report.records),
+        accepted=quality.accepted_rows,
+        rejected=quality.rejected_rows,
+        persisted=quality.is_valid and result.stored_records > 0,
+        persistence_status=(
+            "skipped_invalid_quality" if not quality.is_valid
+            else "duplicate_capture" if result.duplicate_capture
+            else "persisted"
+        ),
+        stored_records=result.stored_records,
+    )
+
+
+def _is_supported_context_url(value: str, expected_path: str) -> bool:
+    try:
+        parsed = urlsplit(value)
+        return (
+            parsed.scheme == "https"
+            and parsed.hostname is not None
+            and parsed.hostname.casefold() == "www.futbin.com"
+            and parsed.port in (None, 443)
+            and parsed.username is None
+            and parsed.password is None
+            and parsed.path in {expected_path, expected_path + "/"}
+            and not parsed.fragment
+        )
+    except ValueError:
+        return False
 
 
 def _status_item(status: MarketPlayerCaptureStatus) -> CaptureStatusItemResponse:

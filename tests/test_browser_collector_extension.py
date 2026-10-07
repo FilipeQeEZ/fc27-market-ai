@@ -33,11 +33,16 @@ def test_extension_captures_live_document_dom_and_posts_only_to_loopback() -> No
 
     assert "document.documentElement.outerHTML" in content
     assert "window.location.href" in content
+    assert 'priceranges: "/27/priceranges"' in content
+    assert 'market: "/27/market"' in content
     assert "new Date().toISOString()" in content
     assert "chrome.alarms.onAlarm" in worker
     assert "MIN_INTERVAL_SECONDS = 60" in worker
     assert "http://127.0.0.1:8000/api/collector/futbin/market-player-list" in worker
-    assert "futbin.com" not in worker
+    assert "http://127.0.0.1:8000/api/collector/futbin/priceranges" in worker
+    assert "http://127.0.0.1:8000/api/collector/futbin/market" in worker
+    assert "fetch(API_URLS[captureType]" in worker
+    assert 'fetch("https://www.futbin.com' not in worker
 
 
 def test_extension_worker_auto_capture_flow_with_mocked_chrome_apis() -> None:

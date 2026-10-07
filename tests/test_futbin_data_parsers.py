@@ -163,6 +163,26 @@ def test_market_index_keeps_other_graph_points_when_one_timestamp_is_malformed()
     assert len(report.records[0].intraday_series["ps"]) == 2_879
 
 
+def test_market_index_rejects_missing_graph_data_and_negative_index_points() -> None:
+    html = _fixture("market_index.html")
+    missing_graph, replacements = re.subn(r'\s+data-graph-data="[^"]+"', "", html, count=1)
+    assert replacements == 1
+    with pytest.raises(FutbinHtmlParseError, match="Missing data-graph-data"):
+        parse_market_index(missing_graph)
+
+    negative_point, replacements = re.subn(
+        r'\[([0-9]+(?:\.[0-9]+)?E[0-9]+),([0-9]+\.[0-9]+)\]',
+        r"[\g<1>,-0.01]",
+        html,
+        count=1,
+    )
+    assert replacements == 1
+    report = parse_market_index(negative_point)
+    assert report.quality.rejected_rows == 1
+    assert "Negative" in report.quality.rejections[0].reason
+    assert report.quality.is_valid
+
+
 def test_consumable_parser_distinguishes_shared_icons_and_platform_prices() -> None:
     report = parse_consumables(_fixture("consumables.html"))
     snapshots = report.records
@@ -241,6 +261,44 @@ def test_price_range_parser_keeps_valid_rows_and_reports_bad_row() -> None:
     assert report.quality.is_valid  # One malformed source row does not discard the snapshot.
     assert report.records
     assert "Unsupported coin value" in report.quality.rejections[0].reason
+
+
+def test_price_range_parser_reports_invalid_date_and_inverted_range() -> None:
+    html = _fixture("priceranges.html")
+    bad_date, date_changes = re.subn(
+        r'(<td class="pr-updated">)[0-9]{4}-[0-9]{2}-[0-9]{2}',
+        r"\1not-a-date",
+        html,
+        count=1,
+    )
+    assert date_changes == 1
+    date_report = parse_price_ranges(bad_date)
+    assert date_report.quality.rejected_rows == 1
+    assert "Invalid price-range updated_on" in date_report.quality.rejections[0].reason
+
+    inverted, range_changes = re.subn(
+        r'(<td class="pr-new-min">\s*<div[^>]*>)[0-9,]+', r"\g<1>9999999", html, count=1
+    )
+    assert range_changes == 1
+    range_report = parse_price_ranges(inverted)
+    assert range_report.quality.rejected_rows == 1
+    assert "new_min must be less than or equal to new_max" in range_report.quality.rejections[0].reason
+
+
+def test_price_range_parser_reports_missing_required_column_on_each_row() -> None:
+    html = _fixture("priceranges.html")
+    replacements = html.count('class="pr-new-min"')
+    damaged = html.replace('class="pr-new-min"', 'class="missing-new-min"')
+    assert replacements > 1
+    assert damaged != html
+
+    report = parse_price_ranges(damaged)
+
+    assert report.quality.total_rows == replacements
+    assert report.quality.rejected_rows == replacements
+    assert not report.quality.is_valid
+    assert not report.records
+    assert all("Expected one pr-new-min cell" in item.reason for item in report.quality.rejections)
 
 
 def test_market_player_list_keeps_rows_and_reports_a_malformed_row() -> None:

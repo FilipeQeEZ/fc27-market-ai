@@ -65,6 +65,8 @@ def _parse_series(
             timestamp, value = point
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
                 raise FutbinHtmlParseError(f"Invalid {platform} graph value: {value!r}")
+            if value < 0:
+                raise FutbinHtmlParseError(f"Negative {platform} graph value: {value!r}")
             normalized.append(HistoricalPricePoint(
                 timestamp=parse_graph_timestamp(timestamp, reference_time=reference_time),
                 value=float(value),

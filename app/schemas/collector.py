@@ -6,6 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.models.market_context import MarketContextPage
 from app.models.market_data import MarketPlayerSnapshot
 
 
@@ -53,6 +54,43 @@ class MarketPlayerListCaptureResponse(BaseModel):
     success: bool
     capture_id: UUID
     observed_at: datetime
+    accepted: int
+    rejected: int
+    persisted: bool
+    persistence_status: Literal["persisted", "duplicate_capture", "skipped_invalid_quality"]
+    stored_records: int
+
+
+class MarketContextCaptureRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    page_type: MarketContextPage
+    url: str = Field(min_length=1, max_length=2_048)
+    capture_id: UUID
+    captured_at: datetime
+    html: str = Field(min_length=1, max_length=MAX_CAPTURE_HTML_CHARACTERS)
+    title: str | None = Field(default=None, max_length=512)
+
+    @field_validator("captured_at")
+    @classmethod
+    def captured_at_must_be_timezone_aware(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("captured_at must include a timezone")
+        return value
+
+
+class MarketContextCaptureResponse(BaseModel):
+    source: Literal["futbin"] = "futbin"
+    page_type: MarketContextPage
+    url: str
+    captured_at: datetime
+    title: str | None
+    parser_status: Literal["success", "invalid_quality"]
+    quality: ParseQualityResponse
+    success: bool
+    capture_id: UUID
+    observed_at: datetime
+    parsed_records: int
     accepted: int
     rejected: int
     persisted: bool

@@ -35,12 +35,13 @@ function createWorker(pageUrl = "https://www.futbin.com/27/market-player-list") 
     },
     tabs: {
       async query() { return [{ id: 42, url: pageUrl }]; },
-      async sendMessage() {
+      async sendMessage(_tabId, message) {
         pageMessageCount += 1;
         return {
           ok: true,
           payload: {
             url: pageUrl,
+            page_type: message.captureType,
             captured_at: new Date().toISOString(),
             capture_id: randomUUID(),
             title: "Market list",
@@ -51,8 +52,10 @@ function createWorker(pageUrl = "https://www.futbin.com/27/market-player-list") 
     },
     scripting: { async executeScript() {} },
   };
-  const fetch = async (_url, options) => {
+  let lastUrl;
+  const fetch = async (url, options) => {
     fetchCount += 1;
+    lastUrl = url;
     lastRequest = JSON.parse(options.body);
     return {
       ok: true,
@@ -68,7 +71,7 @@ function createWorker(pageUrl = "https://www.futbin.com/27/market-player-list") 
     };
   };
 
-  runInNewContext(workerSource, { chrome, fetch, crypto: { randomUUID }, console });
+  runInNewContext(workerSource, { chrome, fetch, crypto: { randomUUID }, console, URL });
 
   function send(message) {
     return new Promise((resolve) => {
@@ -85,6 +88,7 @@ function createWorker(pageUrl = "https://www.futbin.com/27/market-player-list") 
     get fetchCount() { return fetchCount; },
     get pageMessageCount() { return pageMessageCount; },
     get lastRequest() { return lastRequest; },
+    get lastUrl() { return lastUrl; },
   };
 }
 
@@ -130,6 +134,23 @@ test("manual capture remains available through the same content-script flow", as
   assert.equal(worker.fetchCount, 1);
   assert.equal(worker.storage.lastResult, "success");
   assert.equal(worker.storage.records, 118);
+  assert.equal(worker.lastUrl, "http://127.0.0.1:8000/api/collector/futbin/market-player-list");
+  assert.equal("page_type" in worker.lastRequest, false);
+});
+
+
+test("selected price-ranges and market pages use their explicit API endpoints", async () => {
+  const cases = [
+    ["priceranges", "https://www.futbin.com/27/priceranges", "/priceranges"],
+    ["market", "https://www.futbin.com/27/market", "/market"],
+  ];
+  for (const [captureType, pageUrl, endpoint] of cases) {
+    const worker = createWorker(pageUrl);
+    const result = await worker.send({ type: "manual-capture", captureType });
+    assert.equal(result.ok, true);
+    assert.equal(worker.lastRequest.page_type, captureType);
+    assert.ok(worker.lastUrl.endsWith(endpoint));
+  }
 });
 
 
@@ -169,12 +190,30 @@ test("content script captures the current DOM and refuses a different page", () 
     window: { location: { href: "https://www.futbin.com/27/market-player-list?sort=pc" } },
     crypto: { randomUUID },
     Date,
+    URL,
   });
-  listener({ type: "capture-current-dom" }, {}, (value) => { response = value; });
+  listener({ type: "capture-current-dom", captureType: "market-player-list" }, {}, (value) => { response = value; });
   assert.equal(response.ok, true);
   assert.equal(response.payload.html, "<html>current loaded DOM</html>");
   assert.equal(response.payload.title, "Fixture title");
+  assert.equal(response.payload.page_type, "market-player-list");
   assert.ok(response.payload.capture_id);
+
+  for (const [captureType, path] of [["priceranges", "priceranges"], ["market", "market"]]) {
+    let contextResponse;
+    const contextChrome = { runtime: { onMessage: { addListener: (callback) => { listener = callback; } } } };
+    runInNewContext(contentSource, {
+      chrome: contextChrome,
+      document,
+      window: { location: { href: `https://www.futbin.com/27/${path}` } },
+      crypto: { randomUUID },
+      Date,
+      URL,
+    });
+    listener({ type: "capture-current-dom", captureType }, {}, (value) => { contextResponse = value; });
+    assert.equal(contextResponse.ok, true);
+    assert.equal(contextResponse.payload.page_type, captureType);
+  }
 
   response = undefined;
   const wrongChrome = { runtime: { onMessage: { addListener: (callback) => { listener = callback; } } } };
@@ -184,8 +223,9 @@ test("content script captures the current DOM and refuses a different page", () 
     window: { location: { href: "https://www.futbin.com/27/player/506/example" } },
     crypto: { randomUUID },
     Date,
+    URL,
   });
-  listener({ type: "capture-current-dom" }, {}, (value) => { response = value; });
+  listener({ type: "capture-current-dom", captureType: "market-player-list" }, {}, (value) => { response = value; });
   assert.equal(response.ok, false);
   assert.equal(response.code, "invalid_page");
 });

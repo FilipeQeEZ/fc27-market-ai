@@ -6,11 +6,17 @@
   "permissions": ["activeTab", "scripting", "alarms", "storage"],
   "host_permissions": [
     "https://www.futbin.com/27/market-player-list*",
+    "https://www.futbin.com/27/priceranges*",
+    "https://www.futbin.com/27/market*",
     "http://127.0.0.1:8000/*"
   ],
   "content_scripts": [
     {
-      "matches": ["https://www.futbin.com/27/market-player-list*"],
+      "matches": [
+        "https://www.futbin.com/27/market-player-list*",
+        "https://www.futbin.com/27/priceranges*",
+        "https://www.futbin.com/27/market*"
+      ],
       "js": ["content.js"],
       "run_at": "document_idle"
     }

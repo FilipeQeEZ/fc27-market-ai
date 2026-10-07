@@ -28,9 +28,9 @@ python scripts/run_api.py
 
 The API is at `http://127.0.0.1:8000/`; `/health` reports API process health and `/health/db` checks PostgreSQL connectivity. OpenAPI docs are at `/docs`.
 
-## Automatic bulk market collector (M2.1)
+## Automatic market collector (M2.1 and M2.2)
 
-The unpacked Chrome MV3 extension captures the current DOM only from the open FUTBIN FC27 market player list page. It reads `document.documentElement.outerHTML` and sends the HTML and capture metadata through its service worker to the local API. The backend validates the page URL and timestamp, parses with the existing parser, records capture quality/rejections, and persists accepted rows to PostgreSQL. The backend never requests FUTBIN.
+The unpacked Chrome MV3 extension captures the current DOM only from the currently open, explicitly selected FUTBIN FC27 page. It reads `document.documentElement.outerHTML` and sends the HTML and capture metadata through its service worker to the local API. The backend validates the exact supported URL and timestamp, parses with the existing parser, records capture quality/rejections, and persists accepted records to PostgreSQL. The backend never requests FUTBIN.
 
 Start the API on loopback (the collector expects this address):
 
@@ -42,11 +42,17 @@ Install the extension in Chrome:
 
 1. Open `chrome://extensions` and enable **Developer mode**.
 2. Choose **Load unpacked** and select the repository's `collector` directory.
-3. Open `https://www.futbin.com/27/market-player-list` normally and wait for its market table to render.
-4. Click the **FC27 Market AI — FUTBIN Capture** extension. Use **Capture FUTBIN** for one capture, or set an interval (minimum 60 seconds; default 300 seconds) and choose **Start auto capture**. Auto mode captures immediately, then uses Chrome alarms while the supported market-list tab is active. Choose **Stop auto capture** to disable it.
+3. Open the FUTBIN FC27 page you intend to capture normally and wait for its content to render.
+4. In the extension popup select **Market player list**, **Price ranges**, or **Market index**. Open the matching FUTBIN page (`/27/market-player-list`, `/27/priceranges`, or `/27/market`). Use **Capture FUTBIN** for one capture, or set an interval (minimum 60 seconds; default 300 seconds) and choose **Start auto capture**. Auto mode captures immediately, then uses Chrome alarms while the matching page is active. Choose **Stop auto capture** to disable it. The extension does not navigate between pages.
 5. The popup reports the latest capture result and accepted/rejected row counts. `GET /api/collector/futbin/market-player-list/status` reports the latest successful and failed captures. The backend generates `observed_at`; browser `captured_at` is retained separately.
 
-The backend accepts only the FUTBIN `/27/market-player-list` URL, HTML up to 15 million characters, and timezone-aware capture timestamps from the last 24 hours (with five minutes of future clock skew). Low-quality and parser-error captures are recorded for diagnostics, but their market rows are not persisted. Valid snapshots preserve accepted rows and row rejection metrics. Each capture has a UUID; retrying the same capture ID is idempotent, while a new capture ID creates a new history point even when the prices match. Chrome alarms are browser-managed and may not fire at exact wall-clock intervals.
+The backend accepts only the three listed FUTBIN URLs, HTML up to 15 million characters, and timezone-aware capture timestamps from the last 24 hours (with five minutes of future clock skew). Low-quality and parser-error captures are recorded for diagnostics, but their market rows are not persisted. Valid captures preserve accepted records and row rejection metrics. Each capture has a UUID; retrying the same capture ID is idempotent, while a new capture ID creates a new history point even when values match. Chrome alarms are browser-managed and may not fire at exact wall-clock intervals.
+
+Capture requests go to the corresponding local endpoint:
+
+- `POST /api/collector/futbin/market-player-list` for player-list snapshots (M2.1).
+- `POST /api/collector/futbin/priceranges` for player price-range events.
+- `POST /api/collector/futbin/market` for market-index context.
 
 Apply schema migrations before starting the collector API:
 
@@ -54,7 +60,7 @@ Apply schema migrations before starting the collector API:
 python -m alembic upgrade head
 ```
 
-The new `market_player_capture_runs` table stores capture metadata and quality, and `market_player_snapshots` stores accepted per-player/per-platform rows. Read recent data with SQL, for example:
+The `market_player_capture_runs` and `market_player_snapshots` tables store M2.1 capture metadata and accepted player-list rows. M2.2 adds `market_context_capture_runs`, `price_range_events`, `market_index_snapshots`, `market_index_points`, and `market_index_top_movers`. These preserve source dates separately from backend observation times, PC/PS index series, and per-capture movers. Read recent data with SQL, for example:
 
 ```sql
 SELECT player_id, platform, current_price, observed_at
@@ -86,4 +92,4 @@ The provider returns four fixed PC observations with stable UTC timestamps. The 
 
 ## Project stage
 
-**M2.1 — Automatic Bulk Market Collector — complete.** Live end-to-end verification confirmed 120 parsed records with no rejected rows and 240 persisted market snapshots across two capture runs. Collection remains restricted to the manually opened market player list page and depends on the user's browser and local API. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for architecture and status.
+**M2.1 and M2.2 — complete.** M2.1 live end-to-end verification confirmed 120 parsed records with no rejected rows and 240 persisted market snapshots across two capture runs. M2.2 adds fixture-driven parsing and PostgreSQL persistence for `/27/priceranges` and `/27/market`. All collection remains restricted to the supported page currently open in the user's browser. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for architecture and status.

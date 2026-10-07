@@ -1,9 +1,9 @@
 """SQLAlchemy persistence models."""
 
-from datetime import datetime
+from datetime import date, datetime
 from uuid import UUID
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, Date, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB, UUID as PGUUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -91,5 +91,129 @@ class MarketPlayerSnapshotRecord(Base):
     ea_tax: Mapped[int | None] = mapped_column(Integer, nullable=True)
     after_tax: Mapped[int | None] = mapped_column(Integer, nullable=True)
     sales_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source: Mapped[str] = mapped_column(String(100), nullable=False)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class MarketContextCaptureRunRecord(Base):
+    """Quality and delivery metadata for a price-ranges or market-index capture."""
+
+    __tablename__ = "market_context_capture_runs"
+    __table_args__ = (
+        Index("ix_market_context_capture_runs_page_observed", "page_type", "observed_at"),
+    )
+
+    capture_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    page_type: Mapped[str] = mapped_column(String(30), nullable=False)
+    url: Mapped[str] = mapped_column(String(2048), nullable=False)
+    title: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    status: Mapped[str] = mapped_column(String(30), nullable=False)
+    quality_valid: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    total_rows: Mapped[int] = mapped_column(Integer, nullable=False)
+    accepted_rows: Mapped[int] = mapped_column(Integer, nullable=False)
+    rejected_rows: Mapped[int] = mapped_column(Integer, nullable=False)
+    parsed_records: Mapped[int] = mapped_column(Integer, nullable=False)
+    rejections: Mapped[list[dict[str, object]]] = mapped_column(JSONB, nullable=False)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class PriceRangeEventRecord(Base):
+    """One normalized range-change event observed in a captured page."""
+
+    __tablename__ = "price_range_events"
+    __table_args__ = (
+        UniqueConstraint("capture_id", "event_index", name="uq_price_range_events_capture_index"),
+        Index("ix_price_range_events_player_observed", "player_id", "observed_at"),
+        CheckConstraint("old_min <= old_max", name="ck_price_range_events_old_range"),
+        CheckConstraint("new_min <= new_max", name="ck_price_range_events_new_range"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    capture_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("market_context_capture_runs.capture_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    event_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    player_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    player_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    rating: Mapped[int] = mapped_column(Integer, nullable=False)
+    position: Mapped[str] = mapped_column(String(30), nullable=False)
+    version: Mapped[str] = mapped_column(String(100), nullable=False)
+    old_min: Mapped[int] = mapped_column(Integer, nullable=False)
+    old_max: Mapped[int] = mapped_column(Integer, nullable=False)
+    new_min: Mapped[int] = mapped_column(Integer, nullable=False)
+    new_max: Mapped[int] = mapped_column(Integer, nullable=False)
+    updated_on: Mapped[date] = mapped_column(Date, nullable=False)
+    source: Mapped[str] = mapped_column(String(100), nullable=False)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class MarketIndexSnapshotRecord(Base):
+    """Current market-index value and momentum for one platform per capture."""
+
+    __tablename__ = "market_index_snapshots"
+    __table_args__ = (
+        CheckConstraint("platform IN ('pc', 'ps')", name="ck_market_index_snapshots_platform"),
+        Index("ix_market_index_snapshots_platform_observed", "platform", "observed_at"),
+    )
+
+    capture_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("market_context_capture_runs.capture_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    platform: Mapped[str] = mapped_column(String(20), primary_key=True)
+    current_index: Mapped[float] = mapped_column(Float, nullable=False)
+    momentum_percent: Mapped[float] = mapped_column(Float, nullable=False)
+    source: Mapped[str] = mapped_column(String(100), nullable=False)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class MarketIndexPointRecord(Base):
+    """A single intraday or daily graph point for time-series reconstruction."""
+
+    __tablename__ = "market_index_points"
+    __table_args__ = (
+        CheckConstraint("platform IN ('pc', 'ps')", name="ck_market_index_points_platform"),
+        CheckConstraint("series_type IN ('intraday', 'daily')", name="ck_market_index_points_series"),
+        Index("ix_market_index_points_history", "platform", "series_type", "point_at"),
+    )
+
+    capture_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("market_context_capture_runs.capture_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    platform: Mapped[str] = mapped_column(String(20), primary_key=True)
+    series_type: Mapped[str] = mapped_column(String(20), primary_key=True)
+    point_index: Mapped[int] = mapped_column(Integer, primary_key=True)
+    point_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    value: Mapped[float] = mapped_column(Float, nullable=False)
+    source: Mapped[str] = mapped_column(String(100), nullable=False)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class MarketIndexTopMoverRecord(Base):
+    """One top-gainer/loser card as reported by a market-index page capture."""
+
+    __tablename__ = "market_index_top_movers"
+
+    capture_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True),
+        ForeignKey("market_context_capture_runs.capture_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    mover_index: Mapped[int] = mapped_column(Integer, primary_key=True)
+    player_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    player_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    player_url: Mapped[str] = mapped_column(Text, nullable=False)
+    period: Mapped[str] = mapped_column(String(30), nullable=False)
+    direction: Mapped[str] = mapped_column(String(20), nullable=False)
+    change_percent: Mapped[float] = mapped_column(Float, nullable=False)
+    current_price: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    platform: Mapped[str | None] = mapped_column(String(20), nullable=True)
     source: Mapped[str] = mapped_column(String(100), nullable=False)
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

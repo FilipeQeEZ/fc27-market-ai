@@ -4,7 +4,7 @@ from datetime import date, datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class _FrozenModel(BaseModel):
@@ -101,6 +101,14 @@ class PriceRangeEvent(_FrozenModel):
     updated_on: date
     source: str
     observed_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def validate_price_ranges(self) -> "PriceRangeEvent":
+        if self.old_min > self.old_max:
+            raise ValueError("old_min must be less than or equal to old_max")
+        if self.new_min > self.new_max:
+            raise ValueError("new_min must be less than or equal to new_max")
+        return self
 
 
 class HistoricalPricePoint(_FrozenModel):

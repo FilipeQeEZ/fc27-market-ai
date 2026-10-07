@@ -10,7 +10,7 @@
       button.secondary { background: #455461; }
       button:disabled { opacity: .65; cursor: wait; }
       label { display: block; margin-top: 14px; }
-      input { width: 100%; box-sizing: border-box; margin-top: 4px; padding: 7px; }
+      input, select { width: 100%; box-sizing: border-box; margin-top: 4px; padding: 7px; }
       dl { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; margin: 14px 0 0; }
       dt { color: #53616b; }
       dd { margin: 0; text-align: right; }
@@ -20,6 +20,12 @@
     </style>
   </head>
   <body>
+    <label for="capture-type">FUTBIN page type</label>
+    <select id="capture-type">
+      <option value="market-player-list">Market player list</option>
+      <option value="priceranges">Price ranges</option>
+      <option value="market">Market index</option>
+    </select>
     <button id="capture" type="button">Capture FUTBIN</button>
     <label for="interval">Auto interval (seconds; minimum 60)</label>
     <input id="interval" type="number" min="60" max="86400" step="1" value="300">
