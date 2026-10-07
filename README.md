@@ -28,6 +28,26 @@ uvicorn app.main:app --reload
 
 The API is at `http://127.0.0.1:8000/`; `/health` reports API process health and `/health/db` checks PostgreSQL connectivity. OpenAPI docs are at `/docs`.
 
+## Browser collector POC
+
+The unpacked Chrome MV3 extension captures the current DOM only for the open FUTBIN FC27 market player list page. It reads `document.documentElement.outerHTML` and sends the HTML and capture metadata through its service worker to the local API. The backend validates the page URL and timestamp, parses with the existing offline parser, and returns its quality report and normalized records. It does not fetch FUTBIN itself and does not write captures to PostgreSQL.
+
+Start the API on loopback (the collector expects this address):
+
+```powershell
+uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+Install the extension in Chrome:
+
+1. Open `chrome://extensions` and enable **Developer mode**.
+2. Choose **Load unpacked** and select the repository's `collector` directory.
+3. Open `https://www.futbin.com/27/market-player-list` normally and wait for its market table to render.
+4. Click the **FC27 Market AI — FUTBIN Capture** extension, then **Capture FUTBIN**.
+5. The popup reports parsed record and rejected row counts. The response is also available in the request made to `POST /api/collector/futbin/market-player-list` in the local API; no external FUTBIN request is made by the backend.
+
+The backend accepts only the FUTBIN `/27/market-player-list` URL, HTML up to 15 million characters, and timezone-aware capture timestamps from the last 24 hours (with five minutes of future clock skew). Invalid-quality reports are returned visibly. Captures stay in memory for the response; persistence and automated collection are out of scope.
+
 ## Tests
 
 The regular test suite includes fast unit tests. PostgreSQL integration tests are skipped unless `TEST_DATABASE_URL` points to a migrated PostgreSQL database using psycopg. Use a dedicated test database because the tests write and remove uniquely named test rows; SQLite is not used as a substitute.
@@ -51,4 +71,4 @@ The provider returns four fixed PC observations with stable UTC timestamps. The 
 
 ## Project stage
 
-**M1.3 — Provider-neutral market data ingestion pipeline** is in place. The application has a deterministic test provider, batch normalization/validation, PostgreSQL persistence through the repository, and idempotent inserts. No real market data provider is connected. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for architecture and status.
+**M1.5 — Browser Collector POC** connects a manually opened FUTBIN market player list page to the local parser API. M1.1–M1.4 provide the backend, persistence, ingestion contracts, and offline FUTBIN parsing foundation. The collector is manual and limited to one page; it does not persist captures or scan automatically. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for architecture and status.
