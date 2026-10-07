@@ -2,9 +2,17 @@
 
 ## Current milestone
 
-**M3.1 — Market Feature Engine**
+**M3.2 — Anomaly Detection Engine**
 
 ## Completed
+
+- M3.2 adds a deterministic anomaly layer above M3.1 with pure rules in `app/features/anomalies.py`, orchestration in `app/services/anomalies.py`, typed API contracts, and read-only endpoints `/api/anomalies/players/{player_id}/{platform}` and `/api/anomalies/market`.
+- Implemented `PRICE_LEVEL_ANOMALY` (rolling-median deviation or prior-history z-score), `PRICE_MOVE_ANOMALY` (strongest qualifying M3.1 time-window move), `RELATIVE_MARKET_ANOMALY` (same-window player/index divergence with baseline and current timestamps aligned within 15 minutes), `PRICE_RANGE_ANOMALY` (large recent bound changes), and `MARKET_ANOMALY` (market-index move or source momentum).
+- Screening thresholds are explicit, documented heuristics, not calibrated statistical-significance claims. A score is `min(100, round(25 × magnitude / trigger))`; severity is low below 50, medium 50–74, high 75+. Confidence is separate, starts at 25 at the minimum sample count, increases with observations, subtracts capture/data-quality penalties, and caps at 90. Single-event range checks have confidence 45.
+- Minimum data requirements: six priced observations in the last 24h for level checks (current plus five prior), two usable observations for movement and market-index changes, aligned PC/PS market data for relative checks, and a range event observed within three hours. Stale, insufficient-history, and insufficient-quality states are explicit.
+- Anomaly IDs are UUIDv5 values based on anomaly kind and source identity/window timestamps. Responses include supporting metrics, thresholds, confidence status, sufficiency state, and feature timestamps. The engine rejects future feature timestamps and all upstream M3.1 queries are bounded by `observed_at <= as_of`.
+- M3.2 adds no database tables/migrations and does not alter capture persistence. The player feature result now retains its 24h observation timestamps in memory so level-anomaly evidence can identify the inputs; no raw observation values are duplicated into the anomaly layer.
+- Deliberately not inferred: historical percentile tails, move acceleration, or price response after a range change; current M3.1 history contracts do not provide sufficient calibrated/aligned evidence. The anomaly thresholds are heuristic screens, not trade recommendations.
 
 - M3.1 adds a deterministic, read-only feature layer over existing M2.1/M2.2 capture tables; raw capture schemas and migrations are unchanged.
 - Player/platform features include latest observed price, point-in-time window changes (5m/15m/1h/3h/24h), percentage/rate changes, 24h rolling high/low/mean/median and guarded z-score, freshness, missing-interval counts, duplicate/conflict handling, and capture-quality metrics. Insufficient history and unavailable price-range position are explicit statuses/null values.
@@ -43,6 +51,8 @@
 
 ## Verification status
 
+- M3.2 verification: PostgreSQL-enabled full suite `117 passed, 0 skipped`; browser service-worker tests `11 passed`; `git diff --check` clean. Pytest reports one non-blocking Starlette/httpx deprecation warning.
+
 - M3.1 verification: full PostgreSQL-enabled suite `100 passed, 0 skipped`; browser service-worker tests `11 passed`; `git diff --check` clean. Pytest reports one non-blocking Starlette/httpx deprecation warning.
 
 - M2.1 end-to-end verification completed: `pytest` 74 passed, 0 skipped; Alembic revision `0003_market_player_capture`. Live Chrome capture returned 120 records and 0 rejected rows; PostgreSQL contained 240 `market_player_snapshots` across 2 runs.
@@ -53,7 +63,7 @@
 
 ## Next milestone
 
-**Next milestone — M3.2 to be defined after M3.1 review.**
+**Next milestone — M3.3 to be defined after M3.2 review.**
 
 ## Architecture decisions
 

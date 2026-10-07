@@ -98,6 +98,8 @@ class RollingStatistics:
     distance_from_median_percent: float | None
     z_score: float | None
     z_score_status: str
+    prior_median: float | None = None
+    distance_from_prior_median_percent: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,6 +133,7 @@ class PlayerMarketFeatures:
     price_range_position_percent: float | None
     price_range_position_status: str
     quality: FeatureQuality
+    observation_timestamps_24h: tuple[datetime, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -310,7 +313,7 @@ def compute_player_features(
     if rolling_count < MIN_ROLLING_OBSERVATIONS or current is None:
         rolling = RollingStatistics(
             "insufficient_history", rolling_count, None, None, None, None, None, None, None,
-            "insufficient_history",
+            "insufficient_history", None, None,
         )
     else:
         mean_value = fmean(rolling_values)
@@ -318,6 +321,11 @@ def compute_player_features(
         previous_values = [
             float(item.price) for item in within_24h[:-1] if item.price is not None
         ]
+        prior_median = (
+            float(median(previous_values))
+            if len(previous_values) >= MIN_ZSCORE_BASELINE_OBSERVATIONS
+            else None
+        )
         z_score = None
         if len(previous_values) < MIN_ZSCORE_BASELINE_OBSERVATIONS:
             z_status = "insufficient_history"
@@ -339,6 +347,9 @@ def compute_player_features(
             (current - median_value) / median_value * 100 if median_value else None,
             z_score if z_status == "available" else None,
             z_status,
+            prior_median,
+            (current - prior_median) / prior_median * 100
+            if prior_median else None,
         )
 
     quality_rows = _visible(capture_quality, cutoff, lambda item: item.observed_at)
@@ -404,6 +415,9 @@ def compute_player_features(
         price_range_position_percent=None,
         price_range_position_status="unavailable_platform_specific_current_bounds",
         quality=quality,
+        observation_timestamps_24h=tuple(
+            _utc(item.observed_at, name="observed_at") for item in within_24h
+        ),
     )
 
 
