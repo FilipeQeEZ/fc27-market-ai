@@ -2,9 +2,16 @@
 
 ## Current milestone
 
-**M3.2 — Anomaly Detection Engine**
+**M3.3 — Event & Market Regime Detection**
 
 ## Completed
+
+- M3.3 adds a pure deterministic event/regime layer in `app/features/events.py`, PostgreSQL-backed read orchestration in `app/services/events.py`, typed API contracts and read-only endpoints `/api/events/market`, `/api/events/anomalies`, `/api/events/price-ranges`, and `/api/regimes/market`. Derived events/regimes are calculated on demand; no migration or raw-table mutation was added.
+- Supported event types: `MARKET_WIDE_MOVE` requires both PC and PS to move at least 5% in the same direction over 3h (magnitude is the smaller observed move); severity bands are low 5–<8%, moderate 8–<12%, high 12%+. `MARKET_SHOCK` requires a 3h move of at least `max(12%, historical median absolute 3h return + 3 × 1.4826 × MAD)` and six prior non-overlapping 3h baseline windows.
+- `ANOMALY_CLUSTER` groups at least five distinct player cards with same-platform, same-direction M3.2 anomalies using their source timestamps within a 15m window; a card contributes at most once per direction and original anomaly IDs are preserved. `PRICE_RANGE_EVENT` retains unknown platform identity and uses the M3.2 25% OR 50,000 coin rule within three hours; individual severity is low below 2× trigger, moderate at 2× and high at 3×. Three or more changes inside 30m are grouped (moderate for 3–4, high for 5+). `POSSIBLE_EXTERNAL_EVENT` requires a market shock plus an aligned anomaly cluster and explicitly reports cause unknown / external confirmation required.
+- Regime states are `CALM`, `BULLISH`, `BEARISH`, `HIGH_VOLATILITY`, `SHOCK`, `TRANSITION`, `INSUFFICIENT_HISTORY`, and `STALE_DATA`. Decision precedence is invalid/missing history, stale data, shock, aligned bull/bear, high volatility, calm, then transition. Bull/bear needs a 3h return at least 5%, a same-direction 1h return and 30m persistence confirmation. High volatility needs at least four hourly returns averaging 2.5% absolute movement; calm requires a 3h return within 2% and mean absolute hourly movement at most 1.5%. The documented threshold boundaries are inclusive. Regime confidence is 75/55/30 for high/moderate/low evidence coverage (unavailable if insufficient), not a probability. PC/PS remain separate; a global regime is classified only when both fresh platform states agree.
+- Magnitude/severity and evidence confidence are separate. Event confidence is an evidence-coverage indicator or carries forward M3.2 confidence; it is not a probability. FUTBIN's 0–100 market-momentum gauge is not used to infer direction because its time/direction semantics are not validated. Stale, invalid-quality, conflicting-platform, and insufficient-history conditions remain explicit; no cause is inferred.
+- M3.3 scans at most 20,000 player snapshots from the preceding 24h for cluster inputs, 10,000 market-index rows and 1,000 price-range rows. If a query exceeds its cap, event responses report `status=partial`, `input_coverage=truncated`, and the affected source limit; regime responses do the same for market-index history. Events and regimes are not persisted. Point-in-time rules exclude observations, anomalies and ranges after `as_of`.
 
 - M3.2 adds a deterministic anomaly layer above M3.1 with pure rules in `app/features/anomalies.py`, orchestration in `app/services/anomalies.py`, typed API contracts, and read-only endpoints `/api/anomalies/players/{player_id}/{platform}` and `/api/anomalies/market`.
 - Implemented `PRICE_LEVEL_ANOMALY` (rolling-median deviation or prior-history z-score), `PRICE_MOVE_ANOMALY` (strongest qualifying M3.1 time-window move), `RELATIVE_MARKET_ANOMALY` (same-window player/index divergence with baseline and current timestamps aligned within 15 minutes), `PRICE_RANGE_ANOMALY` (large recent bound changes), and `MARKET_ANOMALY` (market-index move or source momentum).
@@ -51,7 +58,9 @@
 
 ## Verification status
 
-- M3.2 verification: PostgreSQL-enabled full suite `117 passed, 0 skipped`; browser service-worker tests `11 passed`; `git diff --check` clean. Pytest reports one non-blocking Starlette/httpx deprecation warning.
+- M3.3 verification: PostgreSQL-enabled full suite `136 passed, 0 skipped`; service-worker suite `11 passed, 0 failed`; `git diff --check` clean. PostgreSQL/API integration covers market shocks, anomaly/range events, regimes, and exclusion of future market/player/range rows. Pytest reports one non-blocking Starlette/httpx deprecation warning.
+
+- M3.2 verification: PostgreSQL-enabled full suite `121 passed, 0 skipped`; browser service-worker tests `11 passed`; `git diff --check` clean. Pytest reports one non-blocking Starlette/httpx deprecation warning.
 
 - M3.1 verification: full PostgreSQL-enabled suite `100 passed, 0 skipped`; browser service-worker tests `11 passed`; `git diff --check` clean. Pytest reports one non-blocking Starlette/httpx deprecation warning.
 
@@ -63,7 +72,7 @@
 
 ## Next milestone
 
-**Next milestone — M3.3 to be defined after M3.2 review.**
+**Next milestone — to be defined after M3.3 review. M4 has not started.**
 
 ## Architecture decisions
 

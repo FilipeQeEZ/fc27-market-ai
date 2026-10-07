@@ -5,6 +5,7 @@ from app.api.routes.database_health import router as database_health_router
 from app.api.routes.collector import router as collector_router
 from app.api.routes.features import router as features_router
 from app.api.routes.anomalies import router as anomalies_router
+from app.api.routes.events import router as events_router
 from app.core.config import settings
 
 app = FastAPI(
@@ -17,3 +18,4 @@ app.include_router(database_health_router)
 app.include_router(collector_router)
 app.include_router(features_router)
 app.include_router(anomalies_router)
+app.include_router(events_router)
