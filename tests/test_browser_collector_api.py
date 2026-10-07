@@ -3,14 +3,35 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from httpx import ASGITransport, AsyncClient
+import pytest
 
 from app.api.routes import collector as collector_route
 from app.main import app
 from app.parsers._quality import ParseReport, ParseQuality, RowRejection
+from app.repositories.market_player_snapshots import CapturePersistenceResult
 
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "market_player_list.html"
 ENDPOINT = "/api/collector/futbin/market-player-list"
+
+
+class _FakeCaptureService:
+    async def persist_report(self, *, report, observed_at, **_kwargs):
+        inserted = len(report.records) if report.quality.is_valid else 0
+        return CapturePersistenceResult(inserted, inserted, False, observed_at)
+
+    async def persist_parser_failure(self, *, observed_at, **_kwargs):
+        return CapturePersistenceResult(0, 0, False, observed_at)
+
+    async def monitoring_status(self):
+        return None, None
+
+
+@pytest.fixture(autouse=True)
+def _override_capture_service():
+    app.dependency_overrides[collector_route.get_market_player_capture_service] = _FakeCaptureService
+    yield
+    app.dependency_overrides.pop(collector_route.get_market_player_capture_service, None)
 
 
 def _payload(**overrides: object) -> dict[str, object]:
@@ -41,7 +62,10 @@ def test_market_player_list_capture_parses_fixture_and_returns_quality() -> None
     assert data["quality"]["accepted_rows"] == 60
     assert data["quality"]["rejected_rows"] == 0
     assert len(data["records"]) == 116
-    assert data["records"][0]["observed_at"] == data["captured_at"]
+    assert data["records"][0]["observed_at"] == data["observed_at"]
+    assert data["observed_at"] != data["captured_at"]
+    assert data["persisted"] is True
+    assert data["stored_records"] == 116
 
 
 def test_capture_rejects_empty_html() -> None:

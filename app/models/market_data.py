@@ -2,6 +2,7 @@
 
 from datetime import date, datetime
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -27,6 +28,42 @@ class MarketPlayerSnapshot(_FrozenModel):
     sales_url: str | None = None
     source: str
     observed_at: datetime | None = None
+
+
+class CaptureRowRejection(_FrozenModel):
+    row_number: int = Field(ge=1)
+    reason: str
+
+
+class MarketPlayerCaptureRun(_FrozenModel):
+    """Metadata and quality outcome for one idempotent browser capture event."""
+
+    capture_id: UUID
+    url: str
+    title: str | None = None
+    captured_at: datetime
+    observed_at: datetime
+    status: Literal["success", "invalid_quality", "parser_error"]
+    quality_valid: bool | None = None
+    total_rows: int = Field(default=0, ge=0)
+    accepted_rows: int = Field(default=0, ge=0)
+    rejected_rows: int = Field(default=0, ge=0)
+    parsed_records: int = Field(default=0, ge=0)
+    rejections: tuple[CaptureRowRejection, ...] = ()
+    error_message: str | None = None
+
+
+class MarketPlayerCaptureStatus(_FrozenModel):
+    capture_id: UUID
+    captured_at: datetime
+    observed_at: datetime
+    status: Literal["success", "invalid_quality", "parser_error"]
+    quality_valid: bool | None = None
+    accepted_rows: int = Field(ge=0)
+    rejected_rows: int = Field(ge=0)
+    parsed_records: int = Field(ge=0)
+    stored_records: int = Field(ge=0)
+    error_message: str | None = None
 
 
 class PlayerPageMarketSnapshot(_FrozenModel):

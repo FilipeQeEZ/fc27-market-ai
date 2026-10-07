@@ -2,7 +2,7 @@
 
 ## Current milestone
 
-**M1.5 — Browser Collector POC**
+**M2.1 — Automatic Bulk Market Collector**
 
 ## Completed
 
@@ -19,17 +19,21 @@
 - Manual runner at `python -m app.services.run_test_ingestion`; no scheduler or public ingestion endpoint.
 - Offline FUTBIN FC27 page parsers and parser-quality reports; source rows are retained/rejected with diagnostics, and low-quality snapshots are marked invalid.
 - Local FastAPI capture endpoint for `/27/market-player-list` and a manual Chrome Manifest V3 extension that sends the currently open page's `outerHTML` through its service worker.
-- The capture endpoint validates URL, timezone-aware/fresh capture time, and HTML size, then returns parsed rows and quality metrics without database writes.
+- The capture endpoint validates URL, timezone-aware/fresh capture time, and HTML size; valid accepted market-list rows and capture quality telemetry are persisted to PostgreSQL.
+- Added an unpacked Chrome MV3 extension auto-capture mode with configurable 60–86400 second interval (default 300), immediate first capture, start/stop controls, and browser alarm scheduling. Manual capture remains available.
+- Added capture-run and market-player-snapshot persistence, keyed by capture UUID and unique per player/platform within each capture. Retries of the same capture ID are idempotent; new capture IDs retain repeated prices as history.
+- Invalid-quality and parser-error captures retain run status and diagnostics but do not store market rows. Backend receipt time is stored as `observed_at` separately from browser `captured_at`.
+- Added capture status endpoint and PostgreSQL-only integration tests for valid, repeated, partial, invalid-quality, and duplicate capture scenarios.
 
 ## Verification status
 
-- M1.5 full test suite: 65 passed, 3 skipped; `git diff --check` passes.
-- A running Uvicorn instance on `127.0.0.1` accepted the saved market-player-list fixture: HTTP 200, valid quality, 116 parsed records, zero rejected rows.
-- Chrome unpacked-extension installation and live page capture remain a manual verification step because no Chrome browser instance was available in the implementation environment. No live FUTBIN request was made by backend tests.
+- M2.1 end-to-end verification completed: `pytest` 74 passed, 0 skipped; Alembic current revision is `0003_market_player_capture`.
+- Live Chrome capture returned 120 records and 0 rejected rows. PostgreSQL contains 240 `market_player_snapshots` across 2 `market_player_capture_runs`.
+- Extension manual and automatic capture paths share the same content-script DOM capture flow; `git diff --check` passes.
 
 ## Next milestone
 
-**Next milestone — to be defined after M1.5 review.**
+**Next milestone — to be defined after M2.1 review.**
 
 ## Architecture decisions
 
@@ -42,11 +46,13 @@
 - Alembic owns schema changes. The migration chain creates `price_observations` and its composite unique history/idempotency index.
 - PostgreSQL integration tests use the explicitly configured `TEST_DATABASE_URL`; no SQLite approximation is used.
 - Local `.env` is loaded by the central configuration module for both the API and Alembic; explicit process environment variables take precedence.
-- The browser extension is a thin manual capture surface: it reads `document.documentElement.outerHTML` once, then sends captured HTML and page metadata to the loopback API. Parsing, URL checks, and quality decisions stay in Python.
-- The collector API listens on loopback when run with the documented Uvicorn command, accepts one supported FUTBIN path, and does not persist captures.
+- The browser extension is a thin capture surface: a content script reads `document.documentElement.outerHTML`; the service worker sends the snapshot to the loopback API and never parses HTML. Parsing and quality decisions stay in Python.
+- Auto collection applies only to the active, manually opened FUTBIN market list page. It does not navigate, fetch FUTBIN from the backend, or bypass access controls. Browser alarms are best-effort, not exact-time scheduling.
+- PostgreSQL stores capture run telemetry separately from normalized market-list rows. `captured_at` is client-reported context; server-generated `observed_at` anchors history. Capture UUID makes delivery retry safe without collapsing distinct captures with the same prices.
+- `scripts/run_api.py` starts Uvicorn with a selector event loop so async psycopg works on Windows without relying on deprecated global loop policies.
 
 ## Deliberately deferred
 
 - FUT.GG and other external/community data sources, and automated multi-page collection.
-- Automated collection schedules, retention policies, and database deployment/backup operations.
+- Server-side schedulers/workers, multi-page collection, retention policies, and database deployment/backup operations.
 - External market data sources, market scanning, trading signals, AI analysis, and frontend dashboard.

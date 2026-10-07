@@ -23,19 +23,19 @@ Docker Compose reads the local `.env` file for `POSTGRES_DB`, `POSTGRES_USER`, a
 
 ```powershell
 python -m alembic upgrade head
-uvicorn app.main:app --reload
+python scripts/run_api.py
 ```
 
 The API is at `http://127.0.0.1:8000/`; `/health` reports API process health and `/health/db` checks PostgreSQL connectivity. OpenAPI docs are at `/docs`.
 
-## Browser collector POC
+## Automatic bulk market collector (M2.1)
 
-The unpacked Chrome MV3 extension captures the current DOM only for the open FUTBIN FC27 market player list page. It reads `document.documentElement.outerHTML` and sends the HTML and capture metadata through its service worker to the local API. The backend validates the page URL and timestamp, parses with the existing offline parser, and returns its quality report and normalized records. It does not fetch FUTBIN itself and does not write captures to PostgreSQL.
+The unpacked Chrome MV3 extension captures the current DOM only from the open FUTBIN FC27 market player list page. It reads `document.documentElement.outerHTML` and sends the HTML and capture metadata through its service worker to the local API. The backend validates the page URL and timestamp, parses with the existing parser, records capture quality/rejections, and persists accepted rows to PostgreSQL. The backend never requests FUTBIN.
 
 Start the API on loopback (the collector expects this address):
 
 ```powershell
-uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+python scripts/run_api.py --host 127.0.0.1 --port 8000
 ```
 
 Install the extension in Chrome:
@@ -43,14 +43,29 @@ Install the extension in Chrome:
 1. Open `chrome://extensions` and enable **Developer mode**.
 2. Choose **Load unpacked** and select the repository's `collector` directory.
 3. Open `https://www.futbin.com/27/market-player-list` normally and wait for its market table to render.
-4. Click the **FC27 Market AI — FUTBIN Capture** extension, then **Capture FUTBIN**.
-5. The popup reports parsed record and rejected row counts. The response is also available in the request made to `POST /api/collector/futbin/market-player-list` in the local API; no external FUTBIN request is made by the backend.
+4. Click the **FC27 Market AI — FUTBIN Capture** extension. Use **Capture FUTBIN** for one capture, or set an interval (minimum 60 seconds; default 300 seconds) and choose **Start auto capture**. Auto mode captures immediately, then uses Chrome alarms while the supported market-list tab is active. Choose **Stop auto capture** to disable it.
+5. The popup reports the latest capture result and accepted/rejected row counts. `GET /api/collector/futbin/market-player-list/status` reports the latest successful and failed captures. The backend generates `observed_at`; browser `captured_at` is retained separately.
 
-The backend accepts only the FUTBIN `/27/market-player-list` URL, HTML up to 15 million characters, and timezone-aware capture timestamps from the last 24 hours (with five minutes of future clock skew). Invalid-quality reports are returned visibly. Captures stay in memory for the response; persistence and automated collection are out of scope.
+The backend accepts only the FUTBIN `/27/market-player-list` URL, HTML up to 15 million characters, and timezone-aware capture timestamps from the last 24 hours (with five minutes of future clock skew). Low-quality and parser-error captures are recorded for diagnostics, but their market rows are not persisted. Valid snapshots preserve accepted rows and row rejection metrics. Each capture has a UUID; retrying the same capture ID is idempotent, while a new capture ID creates a new history point even when the prices match. Chrome alarms are browser-managed and may not fire at exact wall-clock intervals.
+
+Apply schema migrations before starting the collector API:
+
+```powershell
+python -m alembic upgrade head
+```
+
+The new `market_player_capture_runs` table stores capture metadata and quality, and `market_player_snapshots` stores accepted per-player/per-platform rows. Read recent data with SQL, for example:
+
+```sql
+SELECT player_id, platform, current_price, observed_at
+FROM market_player_snapshots
+ORDER BY observed_at DESC
+LIMIT 20;
+```
 
 ## Tests
 
-The regular test suite includes fast unit tests. PostgreSQL integration tests are skipped unless `TEST_DATABASE_URL` points to a migrated PostgreSQL database using psycopg. Use a dedicated test database because the tests write and remove uniquely named test rows; SQLite is not used as a substitute.
+The regular test suite includes fast unit tests and Node-based mocked extension tests (Node.js required for the extension test file). PostgreSQL integration tests are skipped unless `TEST_DATABASE_URL` points to a migrated PostgreSQL database using psycopg. Use a dedicated test database because tests write and remove test rows; SQLite is not used as a substitute.
 
 ```powershell
 $env:TEST_DATABASE_URL = "postgresql+psycopg://fc27:local_dev_password@127.0.0.1:5432/fc27_market_ai"
@@ -71,4 +86,4 @@ The provider returns four fixed PC observations with stable UTC timestamps. The 
 
 ## Project stage
 
-**M1.5 — Browser Collector POC** connects a manually opened FUTBIN market player list page to the local parser API. M1.1–M1.4 provide the backend, persistence, ingestion contracts, and offline FUTBIN parsing foundation. The collector is manual and limited to one page; it does not persist captures or scan automatically. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for architecture and status.
+**M2.1 — Automatic Bulk Market Collector — complete.** Live end-to-end verification confirmed 120 parsed records with no rejected rows and 240 persisted market snapshots across two capture runs. Collection remains restricted to the manually opened market player list page and depends on the user's browser and local API. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for architecture and status.

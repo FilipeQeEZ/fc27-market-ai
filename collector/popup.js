@@ -1,56 +1,98 @@
-const button = document.querySelector("#capture");
-const status = document.querySelector("#status");
+const captureButton = document.querySelector("#capture");
+const startButton = document.querySelector("#start-auto");
+const stopButton = document.querySelector("#stop-auto");
+const intervalInput = document.querySelector("#interval");
+const message = document.querySelector("#message");
 
-function show(message, kind = "") {
-  status.textContent = message;
-  status.dataset.kind = kind;
+function show(text, kind = "") {
+  message.textContent = text;
+  message.dataset.kind = kind;
 }
 
-button.addEventListener("click", async () => {
-  button.disabled = true;
-  show("Capturing...");
+function intervalLabel(seconds) {
+  return seconds % 60 === 0 ? `${seconds / 60} min` : `${seconds} sec`;
+}
 
+function render(state = {}) {
+  const running = state.autoCaptureEnabled === true;
+  const interval = Number.isInteger(state.intervalSeconds) ? state.intervalSeconds : 300;
+  document.querySelector("#auto-status").textContent = running ? "Running" : "Stopped";
+  document.querySelector("#interval-status").textContent = intervalLabel(interval);
+  intervalInput.value = String(interval);
+  document.querySelector("#last-capture").textContent = state.lastCaptureAt
+    ? new Date(state.lastCaptureAt).toLocaleTimeString()
+    : "—";
+  document.querySelector("#last-result").textContent = state.lastResult
+    ? (state.lastResult === "success" ? "Success" : "Error")
+    : "—";
+  document.querySelector("#records").textContent = String(state.records || 0);
+  document.querySelector("#rejected").textContent = String(state.rejected || 0);
+  if (state.lastError) show(state.lastError, "error");
+}
+
+async function send(messagePayload) {
+  return chrome.runtime.sendMessage(messagePayload);
+}
+
+async function refreshStatus() {
   try {
-    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    if (!tab?.id) {
-      throw new Error("No active browser tab was found.");
-    }
+    const result = await send({ type: "get-capture-state" });
+    if (result?.ok) render(result.state);
+  } catch (error) {
+    show(`Extension worker error: ${error.message || String(error)}`, "error");
+  }
+}
 
-    const [capture] = await chrome.scripting.executeScript({
-      target: { tabId: tab.id },
-      func: () => ({
-        url: window.location.href,
-        captured_at: new Date().toISOString(),
-        title: document.title,
-        html: document.documentElement.outerHTML,
-      }),
-    });
-    if (!capture?.result?.html) {
-      throw new Error("The active tab did not provide a document HTML snapshot.");
-    }
-
-    const result = await chrome.runtime.sendMessage({
-      type: "capture-market-player-list",
-      payload: capture.result,
-    });
-
-    if (!result?.ok) {
-      const counts = result?.data?.quality;
-      const countText = counts
-        ? ` Parsed ${result.data.records.length} records, rejected ${counts.rejected_rows} rows.`
-        : "";
-      show(`${result?.message || "Capture failed."}${countText}`, "error");
-      return;
-    }
-
-    const quality = result.data.quality;
-    show(
-      `Success. Parsed ${result.data.records.length} records, rejected ${quality.rejected_rows} rows.`,
-      "success",
-    );
+captureButton.addEventListener("click", async () => {
+  captureButton.disabled = true;
+  show("Capturing...");
+  try {
+    const result = await send({ type: "manual-capture" });
+    await refreshStatus();
+    show(result?.message || "Capture failed.", result?.ok ? "success" : "error");
   } catch (error) {
     show(`Capture failed: ${error.message || String(error)}`, "error");
   } finally {
-    button.disabled = false;
+    captureButton.disabled = false;
   }
 });
+
+startButton.addEventListener("click", async () => {
+  const intervalSeconds = Number(intervalInput.value);
+  if (!Number.isInteger(intervalSeconds) || intervalSeconds < 60 || intervalSeconds > 86_400) {
+    show("Interval must be a whole number from 60 to 86400 seconds.", "error");
+    return;
+  }
+  startButton.disabled = true;
+  show("Starting auto capture...");
+  try {
+    const result = await send({ type: "start-auto-capture", intervalSeconds });
+    await refreshStatus();
+    if (!result?.ok) {
+      show(result?.message || "Auto capture did not start.", "error");
+    } else if (result.firstCapture && !result.firstCapture.ok) {
+      show(`Auto capture is running. ${result.firstCapture.message}`, "error");
+    } else {
+      show("Auto capture is running. The first capture was attempted now.", "success");
+    }
+  } catch (error) {
+    show(`Auto capture could not start: ${error.message || String(error)}`, "error");
+  } finally {
+    startButton.disabled = false;
+  }
+});
+
+stopButton.addEventListener("click", async () => {
+  stopButton.disabled = true;
+  try {
+    await send({ type: "stop-auto-capture" });
+    await refreshStatus();
+    show("Auto capture stopped. Its alarm was removed.", "success");
+  } catch (error) {
+    show(`Auto capture could not stop: ${error.message || String(error)}`, "error");
+  } finally {
+    stopButton.disabled = false;
+  }
+});
+
+refreshStatus();

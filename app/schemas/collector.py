@@ -2,6 +2,7 @@
 
 from datetime import datetime
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -15,6 +16,7 @@ class MarketPlayerListCaptureRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     url: str = Field(min_length=1, max_length=2_048)
+    capture_id: UUID | None = None
     captured_at: datetime
     html: str = Field(min_length=1, max_length=MAX_CAPTURE_HTML_CHARACTERS)
     title: str | None = Field(default=None, max_length=512)
@@ -48,3 +50,29 @@ class MarketPlayerListCaptureResponse(BaseModel):
     parser_status: Literal["success", "invalid_quality"]
     quality: ParseQualityResponse
     records: list[MarketPlayerSnapshot]
+    success: bool
+    capture_id: UUID
+    observed_at: datetime
+    accepted: int
+    rejected: int
+    persisted: bool
+    persistence_status: Literal["persisted", "duplicate_capture", "skipped_invalid_quality"]
+    stored_records: int
+
+
+class CaptureStatusItemResponse(BaseModel):
+    capture_id: UUID
+    captured_at: datetime
+    observed_at: datetime
+    status: Literal["success", "invalid_quality", "parser_error"]
+    quality_valid: bool | None
+    accepted_rows: int
+    rejected_rows: int
+    parsed_records: int
+    stored_records: int
+    error_message: str | None
+
+
+class MarketPlayerCaptureStatusResponse(BaseModel):
+    last_successful_capture: CaptureStatusItemResponse | None
+    last_failed_capture: CaptureStatusItemResponse | None

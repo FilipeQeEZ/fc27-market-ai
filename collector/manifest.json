@@ -3,8 +3,18 @@
   "name": "FC27 Market AI — FUTBIN Capture",
   "version": "0.1.0",
   "description": "Capture the currently open FUTBIN market player list for local parsing.",
-  "permissions": ["activeTab", "scripting"],
-  "host_permissions": ["http://127.0.0.1:8000/*"],
+  "permissions": ["activeTab", "scripting", "alarms", "storage"],
+  "host_permissions": [
+    "https://www.futbin.com/27/market-player-list*",
+    "http://127.0.0.1:8000/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": ["https://www.futbin.com/27/market-player-list*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
   "action": {
     "default_title": "Capture FUTBIN",
     "default_popup": "popup.html"
