@@ -8,10 +8,10 @@ from app.models.market_data import (
     ManagerPriceSnapshot,
     MarketIndexSnapshot,
     MarketPlayerSnapshot,
+    PlayerPageSnapshot,
     PriceRangeEvent,
     SalesObservation,
 )
-from app.parsers.futbin_player_page import FutbinPlayerPage
 
 
 class MarketPlayerListProvider(Protocol):
@@ -27,7 +27,7 @@ class MarketIndexProvider(Protocol):
 
 
 class PlayerPageProvider(Protocol):
-    def get_player_page(self, player_id: str, *, slug: str | None = None) -> FutbinPlayerPage: ...
+    def get_player_page(self, player_id: str, *, slug: str | None = None) -> PlayerPageSnapshot: ...
 
 
 class SalesHistoryProvider(Protocol):

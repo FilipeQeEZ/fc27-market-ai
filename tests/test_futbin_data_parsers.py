@@ -1,4 +1,6 @@
 from datetime import date, datetime, timezone
+import re
+from typing import get_type_hints
 from pathlib import Path
 
 import pytest
@@ -9,10 +11,11 @@ from app.models.market_data import (
     ManagerPriceSnapshot,
     MarketIndexSnapshot,
     MarketPlayerSnapshot,
+    PlayerPageSnapshot,
     PriceRangeEvent,
     SalesObservation,
 )
-from app.parsers._futbin_values import FutbinHtmlParseError, parse_coin_value, parse_relative_age
+from app.parsers._futbin_values import FutbinHtmlParseError, parse_coin_value, parse_graph_timestamp, parse_relative_age
 from app.parsers.futbin_consumables import parse_consumables
 from app.parsers.futbin_manager_prices import parse_manager_prices
 from app.parsers.futbin_market_index import parse_market_index
@@ -40,7 +43,7 @@ def test_market_player_list_extracts_pc_and_ps_columns_and_secondary_table() -> 
     snapshots = parse_market_player_list(
         _fixture("market_player_list.html"),
         observed_at=datetime(2026, 10, 7, tzinfo=timezone.utc),
-    )
+    ).records
     by_key = {(item.player_id, item.platform): item for item in snapshots}
 
     assert len(snapshots) == 116
@@ -67,7 +70,7 @@ def test_market_player_list_extracts_pc_and_ps_columns_and_secondary_table() -> 
 
 def test_market_player_list_maps_no_price_and_unavailable_values_to_none() -> None:
     saleh_pc = next(
-        item for item in parse_market_player_list(_fixture("market_player_list.html"))
+        item for item in parse_market_player_list(_fixture("market_player_list.html")).records
         if item.player_id == "17102" and item.platform == "pc"
     )
 
@@ -90,7 +93,9 @@ def test_market_player_numeric_and_relative_time_formats_are_explicit() -> None:
 
 
 def test_price_ranges_preserve_distinct_rows_and_normalize_dates() -> None:
-    events = parse_price_ranges(_fixture("priceranges.html"))
+    observed_at = datetime(2026, 10, 7, 12, tzinfo=timezone.utc)
+    report = parse_price_ranges(_fixture("priceranges.html"), observed_at=observed_at)
+    events = report.records
     berger_events = [event for event in events if event.player_id == "68"]
 
     assert len(events) == 38  # Exact repeated rows are collapsed; distinct rows remain.
@@ -103,11 +108,15 @@ def test_price_ranges_preserve_distinct_rows_and_normalize_dates() -> None:
     assert first.version == "Normal"
     assert (first.old_min, first.old_max, first.new_min, first.new_max) == (350, 11_000, 700, 11_000)
     assert first.updated_on == date(2026, 10, 7)
+    assert first.observed_at == observed_at
     assert [event.old_min for event in berger_events] == [350, 650]
+    assert report.quality.is_valid
+    assert report.quality.total_rows == report.quality.accepted_rows
 
 
 def test_market_index_extracts_platform_series_momentum_and_top_movers() -> None:
-    snapshot = parse_market_index(_fixture("market_index.html"))
+    report = parse_market_index(_fixture("market_index.html"))
+    snapshot = report.records[0]
 
     assert isinstance(snapshot, MarketIndexSnapshot)
     assert snapshot.current_index == {"pc": 108.20, "ps": 115.48}
@@ -125,10 +134,38 @@ def test_market_index_extracts_platform_series_momentum_and_top_movers() -> None
     assert snapshot.top_movers[0].change_percent == 94.89
     assert snapshot.top_movers[0].current_price == 2_900
     assert snapshot.top_movers[0].platform is None
+    assert report.quality.is_valid and report.quality.rejected_rows == 0
+
+
+def test_market_index_keeps_snapshot_when_one_top_mover_is_malformed() -> None:
+    html = _fixture("market_index.html")
+    damaged = html.replace("/27/player/500/", "/27/not-player/500/", 1)
+    assert damaged != html
+
+    report = parse_market_index(damaged)
+
+    assert report.quality.rejected_rows == 1
+    assert report.quality.is_valid
+    assert len(report.records[0].top_movers) == 399
+
+
+def test_market_index_keeps_other_graph_points_when_one_timestamp_is_malformed() -> None:
+    html = _fixture("market_index.html")
+    damaged = html.replace(
+        "[[1.791205576E12,108.01]", "[[1.791205576E3,108.01]", 1
+    )
+    assert damaged != html
+
+    report = parse_market_index(damaged)
+
+    assert report.quality.rejected_rows == 1
+    assert report.quality.is_valid
+    assert len(report.records[0].intraday_series["ps"]) == 2_879
 
 
 def test_consumable_parser_distinguishes_shared_icons_and_platform_prices() -> None:
-    snapshots = parse_consumables(_fixture("consumables.html"))
+    report = parse_consumables(_fixture("consumables.html"))
+    snapshots = report.records
     by_key = {(item.item_id, item.platform): item for item in snapshots}
 
     assert len(snapshots) == 48
@@ -143,10 +180,12 @@ def test_consumable_parser_distinguishes_shared_icons_and_platform_prices() -> N
     assert by_key[("basic", "pc")].name == "Basic"
     assert by_key[("gk-basic", "pc")].name == "GK Basic"
     assert by_key[("basic", "pc")].item_id != by_key[("gk-basic", "pc")].item_id
+    assert report.quality.is_valid and report.quality.rejected_rows == 0
 
 
 def test_manager_prices_extract_country_tiers_platforms_and_no_price() -> None:
-    snapshots = parse_manager_prices(_fixture("manager_prices.html"))
+    report = parse_manager_prices(_fixture("manager_prices.html"))
+    snapshots = report.records
 
     assert len(snapshots) == 462
     assert all(isinstance(item, ManagerPriceSnapshot) for item in snapshots)
@@ -158,6 +197,7 @@ def test_manager_prices_extract_country_tiers_platforms_and_no_price() -> None:
     assert {(item.platform, item.price) for item in argentina_silver} == {("ps", 200), ("pc", 300)}
     brazil_gold = [item for item in snapshots if item.country == "Brazil" and item.card_tier == "gold"]
     assert {(item.platform, item.price) for item in brazil_gold} == {("ps", 2_400), ("pc", 2_400)}
+    assert report.quality.is_valid and report.quality.rejected_rows == 0
 
 
 def test_sales_contract_is_typed_without_inventing_a_sales_parser() -> None:
@@ -183,3 +223,83 @@ def test_provider_protocols_are_available_as_collection_neutral_contracts() -> N
         ConsumableProvider,
         ManagerPriceProvider,
     ))
+    assert get_type_hints(PlayerPageProvider.get_player_page)["return"] is PlayerPageSnapshot
+
+
+def test_price_range_parser_keeps_valid_rows_and_reports_bad_row() -> None:
+    html = _fixture("priceranges.html")
+    damaged, replacements = re.subn(
+        r'(<td class="pr-new-min">\s*<div[^>]*>)[0-9,]+', r'\1broken', html, count=1
+    )
+    assert replacements == 1
+    assert damaged != html
+
+    report = parse_price_ranges(damaged)
+
+    assert report.quality.total_rows == report.quality.accepted_rows + report.quality.rejected_rows
+    assert report.quality.rejected_rows == 1
+    assert report.quality.is_valid  # One malformed source row does not discard the snapshot.
+    assert report.records
+    assert "Unsupported coin value" in report.quality.rejections[0].reason
+
+
+def test_market_player_list_keeps_rows_and_reports_a_malformed_row() -> None:
+    html = _fixture("market_player_list.html")
+    damaged, replacements = re.subn(
+        r'(<td class="table-price[^"]*">\s*<div[^>]*>)[0-9,.]+', r'\1unknown', html, count=1
+    )
+    assert replacements == 1
+
+    report = parse_market_player_list(damaged)
+
+    assert report.quality.rejected_rows == 1
+    assert report.quality.accepted_rows > 0
+    assert report.quality.is_valid
+    assert report.records
+
+
+def test_consumables_and_manager_prices_keep_good_rows_when_one_row_is_malformed() -> None:
+    consumables_html, consumable_changes = re.subn(
+        r'(<td class="table-price[^\"]*consumable-price[^\"]*">\s*<div[^>]*>)[^<]+',
+        r'\1unknown',
+        _fixture("consumables.html"),
+        count=1,
+    )
+    manager_html, manager_changes = re.subn(
+        r'(<div class="manager-price-value[^>]*>)[0-9,]+',
+        r'\1unknown',
+        _fixture("manager_prices.html"),
+        count=1,
+    )
+    assert consumable_changes == manager_changes == 1
+
+    consumables = parse_consumables(consumables_html)
+    managers = parse_manager_prices(manager_html)
+
+    assert consumables.quality.rejected_rows == managers.quality.rejected_rows == 1
+    assert consumables.quality.is_valid and consumables.records
+    assert managers.quality.is_valid and managers.records
+
+
+def test_price_range_parser_marks_snapshot_invalid_below_quality_threshold() -> None:
+    html = _fixture("priceranges.html")
+    # Corrupt the new-min value in each player row while preserving page structure.
+    damaged, replacements = re.subn(r'(<td class="pr-new-min">\s*<div[^>]*>)[0-9,]+', r'\1broken', html)
+    assert replacements > 1
+
+    report = parse_price_ranges(damaged)
+
+    assert report.quality.rejected_rows > report.quality.accepted_rows
+    assert not report.quality.is_valid
+    assert not report.records
+
+
+def test_graph_timestamp_rejects_bad_units_and_reference_outliers() -> None:
+    with pytest.raises(FutbinHtmlParseError, match="millisecond range"):
+        parse_graph_timestamp(1_791_000_000)
+    with pytest.raises(FutbinHtmlParseError, match="outside the allowed range"):
+        parse_graph_timestamp(
+            1_000_000_000_000,
+            reference_time=datetime(2026, 10, 7, tzinfo=timezone.utc),
+        )
+    assert parse_graph_timestamp(1_791_000_000_000).year == 2026

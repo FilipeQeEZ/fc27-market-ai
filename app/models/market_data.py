@@ -29,6 +29,28 @@ class MarketPlayerSnapshot(_FrozenModel):
     observed_at: datetime | None = None
 
 
+class PlayerPageMarketSnapshot(_FrozenModel):
+    """Provider-neutral market data observed on a player's detail page."""
+
+    platform: str
+    current_lowest_price: int | None = Field(default=None, gt=0)
+    recent_prices: tuple[int, ...] = ()
+    price_update_text: str | None = None
+    price_age_seconds: int | None = Field(default=None, ge=0)
+    price_range_min: int | None = Field(default=None, ge=0)
+    price_range_max: int | None = Field(default=None, ge=0)
+    source: str
+    observed_at: datetime | None = None
+
+
+class PlayerPageSnapshot(_FrozenModel):
+    """Source-neutral identity and platform markets for a player page."""
+
+    player_id: str
+    player_name: str | None = None
+    markets: dict[str, PlayerPageMarketSnapshot]
+
+
 class PriceRangeEvent(_FrozenModel):
     player_id: str
     player_name: str

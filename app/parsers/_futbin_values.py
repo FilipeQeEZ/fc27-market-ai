@@ -1,6 +1,6 @@
 """Observed numeric/text conversions shared by FUTBIN HTML parsers."""
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 import re
 
@@ -105,14 +105,37 @@ def parse_iso_date(text: str, label: str) -> date:
         raise FutbinHtmlParseError(f"Invalid {label}: {text!r}") from error
 
 
-def parse_graph_timestamp(value: object) -> datetime:
+def parse_graph_timestamp(
+    value: object,
+    *,
+    reference_time: datetime | None = None,
+    max_history: timedelta = timedelta(days=365 * 25),
+    max_future: timedelta = timedelta(days=1),
+) -> datetime:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise FutbinHtmlParseError(f"Invalid graph timestamp: {value!r}")
     # The fixture uses 13-digit Unix milliseconds, as visible in data-graph-data.
-    timestamp_seconds = float(value) / 1000
+    numeric_value = float(value)
+    if (
+        not numeric_value.is_integer()
+        or numeric_value < 100_000_000_000
+        or numeric_value > 100_000_000_000_000
+    ):
+        raise FutbinHtmlParseError(f"Graph timestamp is outside the supported millisecond range: {value!r}")
+    timestamp_seconds = numeric_value / 1000
     try:
-        return datetime.fromtimestamp(timestamp_seconds, tz=timezone.utc)
+        parsed = datetime.fromtimestamp(timestamp_seconds, tz=timezone.utc)
     except (OverflowError, OSError, ValueError) as error:
         raise FutbinHtmlParseError(f"Invalid graph timestamp: {value!r}") from error
+    if reference_time is not None:
+        if reference_time.tzinfo is None or reference_time.utcoffset() is None:
+            raise ValueError("reference_time must be timezone-aware")
+        reference_utc = reference_time.astimezone(timezone.utc)
+        if parsed < reference_utc - max_history or parsed > reference_utc + max_future:
+            raise FutbinHtmlParseError(
+                f"Graph timestamp {parsed.isoformat()} is outside the allowed range around "
+                f"{reference_utc.isoformat()}"
+            )
+    return parsed
 
 
