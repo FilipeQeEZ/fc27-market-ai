@@ -106,7 +106,7 @@ Magnitude score is `min(100, round(25 × observed magnitude / trigger threshold)
 
 ## Project stage
 
-**M4.2 — Backtesting & Signal Calibration Framework implemented.** The read-only replay layer re-generates M4.1 signals at historical observation times, then evaluates later prices separately. Signals are deterministic analytical outputs, not guarantees of profit. M2.1–M2.3 raw tables remain unchanged. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for methodology, assumptions, known limitations, and verification.
+**Historical Backfill Foundation POC implemented after M4.2.** It adds an offline FUTBIN player-page graph parser and isolated persistence for aggregated historical points. M4.2 remains unchanged and does not consume this table. Signals are deterministic analytical outputs, not guarantees of profit. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for methodology, assumptions, known limitations, and verification.
 
 ## Backtesting and calibration (M4.2)
 
@@ -119,6 +119,14 @@ Metrics include sample size, mean/median net return, win/loss rate, expectancy, 
 Threshold evaluation compares the fixed M4.1 cutoffs (score 75, confidence 60) with a caller-supplied candidate cutoff. It only filters replayed M4.1 outputs; it does not alter signal logic, choose a winner, or tune thresholds automatically. Signals are split chronologically by unique generated time (default 70% development / 30% out-of-sample); development observations whose maximum configured outcome plus execution-wait window reaches the split are purged and reported. No time-series shuffling is used. Summary statuses expose insufficient history/sample or bounded partial coverage; small samples are descriptive only. Backtest results are simulated historical outcomes and do not guarantee future profitability or execution.
 
 Current local database has 240 player snapshots in two closely timed batches, no market-index snapshots, no price-range events, and two player capture runs. This is not enough history for meaningful calibration; expected summaries should remain `insufficient_sample` and market comparisons unavailable until collection accumulates broader time coverage. Backtesting is read-time only; it adds no signal/outcome persistence, migrations, trading, ML, or M4.3 strategy work.
+
+## Historical player-page graph foundation
+
+The historical POC parses structured chart arrays (`data-pc-data` / `data-ps-data`) from the saved FUTBIN FC27 Kika Nazareth player-page fixture. PC and PS are kept separate. It supports the page's `14 days` hourly-like view and daily view; these are persisted in the separate `historical_player_price_points` table with source point time (`observed_at`), collection time (`captured_at`), graph range, resolution, source, and source URL. The migration is `0005_historical_player_prices`.
+
+The views overlap. A deterministic merge prefers the hourly-like point only when a daily point has the exact same player/platform/timestamp; distinct timestamps remain separate without interpolation. Repeated identical points within a series are reported and deduplicated. Zero, malformed, and invalid-timestamp points are rejected with row-level reasons, never persisted as ordinary prices. The page does not establish that the oldest point marks card creation or game launch, and the chart does not document its aggregation method or guarantee complete history.
+
+**Historical graph observations are aggregated source data and should not automatically be treated as equivalent to executable live market observations.** Their observed cadence can support exploratory analysis at approximately 1h and longer only; this POC does not support reliable 5m/15m/30m execution outcomes. The existing M4.2 backtester remains unchanged and reads its current live collector snapshots only. No bulk collection or historical API has been added.
 
 ## Deterministic signal outputs (M4.1)
 

@@ -196,6 +196,48 @@ class MarketIndexPointRecord(Base):
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class HistoricalPlayerPricePointRecord(Base):
+    """Aggregated historical price point parsed from a FUTBIN player graph."""
+
+    __tablename__ = "historical_player_price_points"
+    __table_args__ = (
+        CheckConstraint("price > 0", name="ck_historical_player_price_points_price_positive"),
+        CheckConstraint("platform IN ('pc', 'ps')", name="ck_historical_player_price_points_platform"),
+        CheckConstraint(
+            "graph_range IN ('14_days', 'daily')",
+            name="ck_historical_player_price_points_graph_range",
+        ),
+        CheckConstraint(
+            "resolution IN ('hourly_like', 'daily')",
+            name="ck_historical_player_price_points_resolution",
+        ),
+        CheckConstraint(
+            "(graph_range = '14_days' AND resolution = 'hourly_like') OR "
+            "(graph_range = 'daily' AND resolution = 'daily')",
+            name="ck_historical_player_price_points_range_resolution",
+        ),
+        UniqueConstraint(
+            "player_id", "platform", "observed_at", "graph_range", "source",
+            name="uq_historical_player_price_point_identity",
+        ),
+        Index(
+            "ix_historical_player_price_points_player_platform_time",
+            "player_id", "platform", "observed_at",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    player_id: Mapped[str] = mapped_column(String(100), nullable=False)
+    platform: Mapped[str] = mapped_column(String(20), nullable=False)
+    observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    price: Mapped[int] = mapped_column(Integer, nullable=False)
+    resolution: Mapped[str] = mapped_column(String(20), nullable=False)
+    graph_range: Mapped[str] = mapped_column(String(20), nullable=False)
+    source: Mapped[str] = mapped_column(String(100), nullable=False)
+    source_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class MarketIndexTopMoverRecord(Base):
     """One top-gainer/loser card as reported by a market-index page capture."""
 

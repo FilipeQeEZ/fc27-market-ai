@@ -2,7 +2,20 @@
 
 ## Current milestone
 
-**M4.2 — Backtesting & Signal Calibration Framework**
+**Historical Backfill Foundation (POC)**
+
+## Historical Backfill Foundation
+
+- Parsed structured PC/PS historical graph arrays from the existing FC27 Kika Nazareth fixture, retaining separate `14_days` / `hourly_like` and `daily` views, source point `observed_at`, collection `captured_at`, FUTBIN provenance, and row-level quality rejections.
+- Added `historical_player_price_points` in Alembic revision `0005_historical_player_prices`. This is intentionally separate from `market_player_snapshots` and `price_observations`; the live M3/M4 feature and backtest consumers continue using their existing capture tables.
+- Positive-price validation rejects zero points explicitly. Invalid JSON or missing/ambiguous graph structure fails closed; malformed individual points are rejected with platform, graph range, row number, and reason.
+- Repeated ingestion is idempotent by `(player_id, platform, observed_at, graph_range, source)`. The player/platform/time index supports history reads.
+- Exact timestamp collisions between daily and hourly-like views prefer the hourly-like point. Different timestamps remain distinct; no interpolation or timestamp snapping is done. The daily series extends older coverage where no exact hourly point exists.
+- Fixture counts before merge: 324 accepted PC and 329 accepted PS points in the 14-day view; 18 accepted daily points per platform. Four zero-price daily values are rejected. The fixture spans 2026-09-16 through 2026-10-06 16:00 UTC, with hourly-like points mostly 1h apart and occasional PC gaps up to 2h.
+- **Historical graph observations are aggregated source data and should not automatically be treated as equivalent to executable live market observations.** The source does not document aggregation methodology or guarantee complete intervals, and does not identify whether the oldest point is card creation/game launch. M4.2 remains unchanged and does not consume this data; the graph should not be used for reliable 5m/15m/30m execution outcomes.
+- No bulk downloader, API endpoint, scheduling, or automated multi-player navigation was added.
+
+M4.2 implementation details below describe the already completed backtesting milestone; no M4.2 consumers were changed in this POC.
 
 ## M4.2 implementation
 
@@ -80,6 +93,7 @@
 
 ## Verification status
 
+- Historical Backfill Foundation verification: migration `0005_historical_player_prices` applied to local PostgreSQL and confirmed as Alembic head; full PostgreSQL-enabled pytest `190 passed, 0 skipped`; the dedicated historical PostgreSQL integration test also passed independently. Service-worker tests `11 passed, 0 failed`; compileall and `git diff --check` passed. PostgreSQL schema inspection confirmed the expected positive-price/platform/range constraints, natural-key uniqueness, and player/platform/time index.
 - M4.2 final methodology verification: PostgreSQL-enabled pytest `178 passed, 0 skipped`; service-worker tests `11 passed, 0 failed`; compileall and `git diff --check` passed. The PostgreSQL regression confirms that a quote exactly at `as_of` is the entry when execution delay is zero, the 5m exit uses the +5m quote, later prices do not alter the historical signal, and the +24h quote affects the long horizon only. Pytest reports one non-blocking Starlette/httpx deprecation warning.
 - M3.3 verification: PostgreSQL-enabled full suite `136 passed, 0 skipped`; service-worker suite `11 passed, 0 failed`; `git diff --check` clean. PostgreSQL/API integration covers market shocks, anomaly/range events, regimes, and exclusion of future market/player/range rows. Pytest reports one non-blocking Starlette/httpx deprecation warning.
 
@@ -95,7 +109,7 @@
 
 ## Next milestone
 
-**M4.3 — Strategy Framework** is the next milestone and has not started.
+The next work can be scoped as a historical backfill collector after review of this foundation. **M4.3 — Strategy Framework has not started.**
 
 ## Architecture decisions
 
