@@ -2,7 +2,20 @@
 
 ## Current milestone
 
-**M4.1 — Deterministic Signal Engine**
+**M4.2 — Backtesting & Signal Calibration Framework**
+
+## M4.2 implementation
+
+- Added deterministic, read-only replay endpoints at `/api/backtest/signals`, `/api/backtest/signals/{signal_type}`, and `/api/backtest/summary`; no derived results are persisted and no raw market schema was changed.
+- Historical signals are regenerated through the existing M4.1 service at persisted server `observed_at` decision times. The feature/anomaly/event/signal layers receive an `as_of` and exclude later rows; future quotes are queried separately only for outcome simulation.
+- Outcomes cover configurable 5m, 15m, 30m, 1h, 3h, 6h, 12h, and 24h horizons. They expose entry/exit observations and prices, gross/net return, tax, MFE/MAE and their timing, same-platform market return/excess where fresh benchmark quotes exist, a HOLD reference, and explicit completion/incomplete status.
+- Default execution assumptions: first observed quote at/after signal plus 0s delay, within a maximum post-signal entry window of 30m, 5m exit freshness tolerance, 5% configurable transaction tax, 0% configurable slippage. A delay beyond the entry window yields no entry. Configuration and actual entry delay are returned. The 5% tax is a project assumption, not empirically verified by this backtest. Listed lows do not prove a human could obtain the fill; results are labeled simulated, not guaranteed execution.
+- Summary metrics include sample size, mean/median net return, win/loss rates, expectancy, worst/best outcome, mean MFE/MAE, population standard deviation, and market/excess/hold comparisons when available; excess compares net card return with gross index return. Only complete outcomes contribute to return metrics; `incomplete_sample_size` is exposed. Sparse periods may be underrepresented, so complete-only metrics can have selection bias. Insufficient history and sample sizes remain explicit. HOLD uses the same entry/exit/fee path, so it is a reference rather than an independent benchmark. The market index is contextual, not a control group. Matched non-signal controls are deferred because selected sparse captures do not support reliable matching.
+- Per-signal overlapping neighbor counts and summary overlapping-pair / affected-signal counts expose dependent samples; metrics are not statistically adjusted for correlation and signals are not collapsed across distinct types.
+- Current M4.1 thresholds (75 score / 60 confidence) are compared with a caller-supplied candidate threshold set by filtering replayed signals; core signal rules are not modified and no automatic threshold selection occurs. Default chronological split is 70/30 by unique decision timestamp; development labels within the maximum outcome plus execution-wait horizon of the split are purged and the count is exposed. Overlapping card/platform signal windows, including entry wait, are reported as dependent samples.
+- Requests are bounded to a 30-day replay interval and at most 100 decision times and returned signal outcomes. API output explicitly marks truncation/partial coverage. No migration, LLM, machine learning, real trading, automatic execution, or M4.3 strategy framework was added.
+- Current local PostgreSQL history inspected before implementation: 240 player snapshots across two closely timed batches; no market-index snapshots, no price-range events, two player capture runs, and no context capture runs. This is insufficient for meaningful statistical conclusions; market-relative metrics and reliable calibration are unavailable until history grows.
+- Explicit caveat: **Backtest results are simulated historical outcomes and do not guarantee future profitability or execution.**
 
 ## Completed
 
@@ -67,6 +80,7 @@
 
 ## Verification status
 
+- M4.2 final methodology verification: PostgreSQL-enabled pytest `178 passed, 0 skipped`; service-worker tests `11 passed, 0 failed`; compileall and `git diff --check` passed. The PostgreSQL regression confirms that a quote exactly at `as_of` is the entry when execution delay is zero, the 5m exit uses the +5m quote, later prices do not alter the historical signal, and the +24h quote affects the long horizon only. Pytest reports one non-blocking Starlette/httpx deprecation warning.
 - M3.3 verification: PostgreSQL-enabled full suite `136 passed, 0 skipped`; service-worker suite `11 passed, 0 failed`; `git diff --check` clean. PostgreSQL/API integration covers market shocks, anomaly/range events, regimes, and exclusion of future market/player/range rows. Pytest reports one non-blocking Starlette/httpx deprecation warning.
 
 - M3.2 verification: PostgreSQL-enabled full suite `121 passed, 0 skipped`; browser service-worker tests `11 passed`; `git diff --check` clean. Pytest reports one non-blocking Starlette/httpx deprecation warning.
@@ -81,7 +95,7 @@
 
 ## Next milestone
 
-**Next milestone — to be defined after M3.3 review. M4 has not started.**
+**M4.3 — Strategy Framework** is the next milestone and has not started.
 
 ## Architecture decisions
 
