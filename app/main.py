@@ -1,4 +1,7 @@
+from pathlib import Path
+
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
 
 from app.api.routes.health import router as health_router
 from app.api.routes.database_health import router as database_health_router
@@ -25,3 +28,6 @@ app.include_router(events_router)
 app.include_router(signals_router)
 app.include_router(backtesting_router)
 app.include_router(historical_backfill_router)
+
+
+app.mount("/dashboard", StaticFiles(directory=Path(__file__).resolve().parent / "dashboard", html=True), name="dashboard")

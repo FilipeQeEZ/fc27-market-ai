@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>FC27 Market AI</title>
+  <link rel="stylesheet" href="/dashboard/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">FC</div>
+        <div>
+          <div class="brand-title">FC27 Market AI</div>
+          <div class="brand-subtitle">Deterministic market intelligence</div>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <div id="data-status" class="status-pill status-loading"><span class="dot"></span> Ładowanie danych</div>
+        <button id="refresh-btn" class="icon-button" type="button" title="Odśwież dane" aria-label="Odśwież dane">↻</button>
+      </div>
+    </header>
+
+    <main class="content">
+      <section class="hero-row">
+        <div>
+          <div class="eyebrow">MARKET OVERVIEW</div>
+          <h1>Co dzieje się teraz na rynku?</h1>
+          <p class="muted">Tylko dane dostępne w aktualnym API. Brak danych oznacza brak wniosku.</p>
+        </div>
+        <div id="last-updated" class="updated-label">—</div>
+      </section>
+
+      <section id="overview-grid" class="overview-grid">
+        <article class="metric-card">
+          <div class="metric-label">PC MARKET INDEX</div>
+          <div id="pc-index" class="metric-value">—</div>
+          <div id="pc-momentum" class="metric-meta">—</div>
+        </article>
+        <article class="metric-card">
+          <div class="metric-label">PS MARKET INDEX</div>
+          <div id="ps-index" class="metric-value">—</div>
+          <div id="ps-momentum" class="metric-meta">—</div>
+        </article>
+        <article class="metric-card regime-card">
+          <div class="metric-label">MARKET REGIME</div>
+          <div id="regime" class="metric-value">—</div>
+          <div id="regime-confidence" class="metric-meta">—</div>
+        </article>
+        <article class="metric-card">
+          <div class="metric-label">DATA QUALITY</div>
+          <div id="quality" class="metric-value compact">—</div>
+          <div id="quality-meta" class="metric-meta">—</div>
+        </article>
+      </section>
+
+      <section class="section">
+        <div class="section-heading">
+          <div>
+            <div class="eyebrow">SIGNALS</div>
+            <h2>Top trading signals</h2>
+          </div>
+          <div class="section-note">Sortowane po score • BUY nie jest prognozą zysku</div>
+        </div>
+        <div id="signals-state" class="panel-state loading-state">Pobieranie sygnałów…</div>
+        <div id="signals-table-wrap" class="table-wrap hidden">
+          <table>
+            <thead><tr>
+              <th>Karta</th><th>Platforma</th><th>Akcja</th><th>Score</th><th>Confidence</th>
+              <th>Risk</th><th>Cena</th><th>Kierunek</th><th>Horyzont</th><th>Powód</th>
+            </tr></thead>
+            <tbody id="signals-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <div class="two-col">
+        <section class="section compact-section">
+          <div class="section-heading">
+            <div><div class="eyebrow">ANOMALIES</div><h2>Najważniejsze anomalie</h2></div>
+          </div>
+          <div id="anomalies-state" class="panel-state loading-state">Pobieranie anomalii…</div>
+          <div id="anomalies-list" class="stack-list hidden"></div>
+        </section>
+
+        <section class="section compact-section">
+          <div class="section-heading">
+            <div><div class="eyebrow">EVENTS</div><h2>Market events</h2></div>
+          </div>
+          <div id="events-state" class="panel-state loading-state">Pobieranie eventów…</div>
+          <div id="events-list" class="stack-list hidden"></div>
+        </section>
+      </div>
+
+      <section class="section">
+        <div class="section-heading">
+          <div>
+            <div class="eyebrow">PLAYER DETAIL</div>
+            <h2 id="player-title">Wybierz kartę z tabeli sygnałów</h2>
+          </div>
+          <div id="player-platform" class="platform-badge">—</div>
+        </div>
+        <div id="player-state" class="panel-state empty-state">Kliknij sygnał, aby zobaczyć dane karty.</div>
+        <div id="player-detail" class="hidden">
+          <div class="player-summary-grid">
+            <div class="detail-card"><span>Current price</span><strong id="player-price">—</strong></div>
+            <div class="detail-card"><span>24h observations</span><strong id="player-observations">—</strong></div>
+            <div class="detail-card"><span>Freshness</span><strong id="player-freshness">—</strong></div>
+            <div class="detail-card"><span>Range position</span><strong id="player-range">—</strong></div>
+          </div>
+          <div class="detail-columns">
+            <div>
+              <h3>Signal</h3>
+              <div id="player-signal" class="detail-card large">—</div>
+              <h3>Entry conditions</h3>
+              <ul id="entry-conditions" class="condition-list"></ul>
+              <h3>Invalidation conditions</h3>
+              <ul id="invalidation-conditions" class="condition-list"></ul>
+            </div>
+            <div>
+              <h3>Evidence</h3>
+              <div id="player-evidence" class="evidence-list"></div>
+              <h3>Anomalies</h3>
+              <div id="player-anomalies" class="evidence-list"></div>
+              <h3>Market events • platform context</h3>
+              <div id="player-events" class="evidence-list"></div>
+              <h3>Historical chart</h3>
+              <div class="not-available">Brak dedykowanego szeregu czasowego w obecnym API. Nie rysujemy sztucznego wykresu.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <footer>
+        <span>FC27 Market AI • MVP</span>
+        <span>Źródła: istniejące API M3/M4 • bez LLM / external intelligence</span>
+      </footer>
+    </main>
+  </div>
+  <script src="/dashboard/app.js" defer></script>
+</body>
+</html>
