@@ -8,6 +8,7 @@ from app.api.routes.anomalies import router as anomalies_router
 from app.api.routes.events import router as events_router
 from app.api.routes.signals import router as signals_router
 from app.api.routes.backtesting import router as backtesting_router
+from app.api.routes.historical_backfill import router as historical_backfill_router
 from app.core.config import settings
 
 app = FastAPI(
@@ -23,3 +24,4 @@ app.include_router(anomalies_router)
 app.include_router(events_router)
 app.include_router(signals_router)
 app.include_router(backtesting_router)
+app.include_router(historical_backfill_router)

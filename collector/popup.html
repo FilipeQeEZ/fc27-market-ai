@@ -33,6 +33,8 @@
     <input id="interval" type="number" min="60" max="86400" step="1" value="300">
     <button id="start-auto" type="button">Start Auto Capture</button>
     <button id="stop-auto" class="secondary" type="button">Stop Auto Capture</button>
+    <button id="start-backfill" type="button">Start Historical Backfill (50–100 cards)</button>
+    <button id="stop-backfill" class="secondary" type="button">Stop Historical Backfill</button>
     <dl aria-live="polite">
       <dt>Status</dt><dd id="auto-status">Stopped</dd>
       <dt>Interval</dt><dd id="interval-status">5 min</dd>
@@ -43,6 +45,9 @@
       <dt>Last result</dt><dd id="last-result">—</dd>
       <dt>Records</dt><dd id="records">0</dd>
       <dt>Rejected</dt><dd id="rejected">0</dd>
+      <dt>Backfill</dt><dd id="backfill-status">Stopped</dd>
+      <dt>Backfill progress</dt><dd id="backfill-progress">0 cards</dd>
+      <dt>Last backfill card</dt><dd id="backfill-last-card">—</dd>
     </dl>
     <strong>Per-source status</strong>
     <ul id="source-status" aria-live="polite"></ul>

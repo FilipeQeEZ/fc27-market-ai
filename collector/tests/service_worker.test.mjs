@@ -17,6 +17,7 @@ function createWorker(initialUrl = pageFor("market-player-list"), responseFactor
   let alarmListener;
   let fetchCount = 0;
   let pageMessageCount = 0;
+  let tabsUpdatedListener;
   let lastRequest;
   let lastUrl;
   const tab = { id: 42, url: initialUrl };
@@ -32,6 +33,7 @@ function createWorker(initialUrl = pageFor("market-player-list"), responseFactor
       async clear(name) { return alarms.delete(name); },
     },
     tabs: {
+      onUpdated: { addListener(listener) { tabsUpdatedListener = listener; } },
       async query() { return [tab]; },
       async get(tabId) { if (tabId !== tab.id) throw new Error("missing tab"); return tab; },
       async update(tabId, update) { if (tabId !== tab.id) throw new Error("missing tab"); tab.url = update.url; return tab; },
@@ -48,7 +50,7 @@ function createWorker(initialUrl = pageFor("market-player-list"), responseFactor
   const fetch = async (url, options) => {
     fetchCount += 1;
     lastUrl = url;
-    lastRequest = JSON.parse(options.body);
+    lastRequest = options?.body ? JSON.parse(options.body) : null;
     return responseFactory ? responseFactory({ url, options, fetchCount, lastRequest }) : {
       ok: true, status: 200,
       async json() { return { success: true, parser_status: "success", accepted: 4, rejected: 0, quality: { is_valid: true, accepted_rows: 4, rejected_rows: 0 } }; },
@@ -64,6 +66,7 @@ function createWorker(initialUrl = pageFor("market-player-list"), responseFactor
   return {
     send,
     async fireAlarm() { await alarmListener({ name: alarmName }); },
+    async fireBackfillPageComplete() { await tabsUpdatedListener?.(tab.id, { status: "complete" }); },
     storage, alarms, tab,
     get fetchCount() { return fetchCount; },
     get pageMessageCount() { return pageMessageCount; },
@@ -71,6 +74,34 @@ function createWorker(initialUrl = pageFor("market-player-list"), responseFactor
     get lastUrl() { return lastUrl; },
   };
 }
+
+test("historical backfill is explicit and navigates only to the selected FC27 player URL", async () => {
+  const playerUrl = "https://www.futbin.com/27/player/506/kika-nazareth";
+  let requestIndex = 0;
+  const worker = createWorker(pageFor("market"), async ({ url }) => {
+    requestIndex += 1;
+    if (url.endsWith("/runs")) return { ok: true, status: 200, async json() { return { run_id: "run-1", selected_ids: ["506"] }; } };
+    if (url.endsWith("/runs/run-1/next")) return { ok: true, status: 200, async json() { return { run: { status: "running" }, next_card: { player_id: "506", player_name: "Kika", url: playerUrl, ordinal: 1 } }; } };
+    throw new Error(`Unexpected backfill URL ${url}`);
+  });
+  const result = await worker.send({ type: "start-historical-backfill" });
+  assert.equal(result.ok, true);
+  assert.equal(result.cardsRequested, 1);
+  assert.equal(worker.storage.historicalBackfillStatus, "running");
+  assert.equal(worker.tab.url, playerUrl);
+  assert.equal(requestIndex, 2);
+});
+
+test("historical backfill rejects arbitrary page URLs returned by the backend", async () => {
+  const worker = createWorker(pageFor("market"), async ({ url }) => {
+    if (url.endsWith("/runs")) return { ok: true, status: 200, async json() { return { run_id: "run-2", selected_ids: ["506"] }; } };
+    if (url.endsWith("/runs/run-2/next")) return { ok: true, status: 200, async json() { return { run: { status: "running" }, next_card: { player_id: "506", player_name: "Kika", url: "https://example.com/27/player/506", ordinal: 1 } }; } };
+    return { ok: true, status: 200, async json() { return {}; } };
+  });
+  await worker.send({ type: "start-historical-backfill" });
+  assert.equal(worker.tab.url, pageFor("market"));
+  assert.equal(worker.alarms.has("fc27-historical-backfill-next-card"), true);
+});
 
 test("start validates the 60 second minimum and starts the fixed source queue", async () => {
   const worker = createWorker(pageFor("market"));
@@ -223,5 +254,29 @@ test("content script captures DOM only on the exact selected page", () => {
   response = undefined;
   runInNewContext(contentSource, { chrome, document, window: { location: { href: "https://www.futbin.com/27/player/506/foo" } }, crypto: { randomUUID }, Date, URL });
   listener({ type: "capture-current-dom", captureType: sources[0] }, {}, (value) => { response = value; });
+  assert.equal(response.ok, false);
+});
+
+test("content script captures normal HTML only from a whitelisted FC27 player page", () => {
+  let listener;
+  const html = "<html><body>player page</body></html>";
+  const chrome = { runtime: { onMessage: { addListener(value) { listener = value; } } } };
+  runInNewContext(contentSource, {
+    chrome, URL, crypto: { randomUUID },
+    window: { location: { href: "https://www.futbin.com/27/player/506/kika-nazareth" } },
+    document: { title: "Player", documentElement: { outerHTML: html } },
+  });
+  let response;
+  listener({ type: "capture-current-dom", captureType: "historical-player" }, {}, (value) => { response = value; });
+  assert.equal(response.ok, true);
+  assert.equal(response.payload.html, html);
+
+  const invalidChrome = { runtime: { onMessage: { addListener(value) { listener = value; } } } };
+  runInNewContext(contentSource, {
+    chrome: invalidChrome, URL, crypto: { randomUUID },
+    window: { location: { href: "https://example.com/27/player/506" } },
+    document: { title: "Other", documentElement: { outerHTML: html } },
+  });
+  listener({ type: "capture-current-dom", captureType: "historical-player" }, {}, (value) => { response = value; });
   assert.equal(response.ok, false);
 });

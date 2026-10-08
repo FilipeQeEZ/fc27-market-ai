@@ -4,12 +4,31 @@ const PAGE_PATHS = {
   market: "/27/market",
 };
 
+function validHistoricalPlayerUrl(value) {
+  const url = new URL(value);
+  return url.protocol === "https:" && url.hostname === "www.futbin.com"
+    && url.port === "" && url.username === "" && url.password === ""
+    && /^\/27\/player\/\d+(?:\/[^/?#]+)?\/?$/.test(url.pathname)
+    && !url.search && !url.hash;
+}
+
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message?.type !== "capture-current-dom") {
     return false;
   }
-  const expectedPath = PAGE_PATHS[message.captureType];
   const currentUrl = new URL(window.location.href);
+  if (message.captureType === "historical-player") {
+    if (!validHistoricalPlayerUrl(window.location.href)) {
+      sendResponse({ ok: false, code: "invalid_page", message: "Open a whitelisted FUTBIN FC27 player page." });
+      return false;
+    }
+    sendResponse({ ok: true, payload: {
+      url: window.location.href, captured_at: new Date().toISOString(),
+      title: document.title, html: document.documentElement.outerHTML,
+    } });
+    return false;
+  }
+  const expectedPath = PAGE_PATHS[message.captureType];
   if (
     !expectedPath
     || currentUrl.protocol !== "https:"

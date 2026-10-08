@@ -1,6 +1,8 @@
 const captureButton = document.querySelector("#capture");
 const startButton = document.querySelector("#start-auto");
 const stopButton = document.querySelector("#stop-auto");
+const startBackfillButton = document.querySelector("#start-backfill");
+const stopBackfillButton = document.querySelector("#stop-backfill");
 const intervalInput = document.querySelector("#interval");
 const captureTypeInput = document.querySelector("#capture-type");
 const message = document.querySelector("#message");
@@ -53,6 +55,10 @@ function render(state = {}) {
     ? (state.lastResult === "success" ? "Success" : "Error") : "—";
   document.querySelector("#records").textContent = String(state.records || 0);
   document.querySelector("#rejected").textContent = String(state.rejected || 0);
+  document.querySelector("#backfill-status").textContent = state.historicalBackfillStatus || "Stopped";
+  document.querySelector("#backfill-progress").textContent = `${state.historicalBackfillCardsDone || 0} cards${state.historicalBackfillNextAt ? `; next at ${timeLabel(state.historicalBackfillNextAt)}` : ""}`;
+  const lastCard = state.historicalBackfillLastCard;
+  document.querySelector("#backfill-last-card").textContent = lastCard ? `${lastCard.playerId}: ${lastCard.status}${lastCard.error ? ` (${lastCard.error})` : ""}` : "—";
   renderSourceStatuses(state.sourceStatus);
   if (state.lastError) show(state.lastError, "error");
 }
@@ -136,6 +142,29 @@ stopButton.addEventListener("click", async () => {
   } finally {
     stopButton.disabled = false;
   }
+});
+
+startBackfillButton.addEventListener("click", async () => {
+  startBackfillButton.disabled = true;
+  show("Creating an explicit 50–100 card historical backfill run...");
+  try {
+    const result = await send({ type: "start-historical-backfill" });
+    await refreshStatus();
+    if (!result?.ok) show(result?.message || "Backfill did not start.", "error");
+    else show(`Historical backfill ${result.runId} started for ${result.cardsRequested} cards. One page is collected per minute.`, "success");
+  } catch (error) {
+    show(`Backfill could not start: ${error.message || String(error)}`, "error");
+  } finally { startBackfillButton.disabled = false; }
+});
+
+stopBackfillButton.addEventListener("click", async () => {
+  stopBackfillButton.disabled = true;
+  try {
+    await send({ type: "stop-historical-backfill" });
+    await refreshStatus();
+    show("Historical backfill stopped.", "success");
+  } catch (error) { show(`Backfill could not stop: ${error.message || String(error)}`, "error"); }
+  finally { stopBackfillButton.disabled = false; }
 });
 
 refreshStatus();

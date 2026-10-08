@@ -238,6 +238,22 @@ class HistoricalPlayerPricePointRecord(Base):
     captured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class HistoricalBackfillRunRecord(Base):
+    """Small, explicit browser backfill runs and per-card collection telemetry."""
+
+    __tablename__ = "historical_backfill_runs"
+    __table_args__ = (Index("ix_historical_backfill_runs_started_at", "started_at"),)
+
+    run_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    selected_ids: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
+    cards: Mapped[list[dict[str, object]]] = mapped_column(JSONB, nullable=False)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    total_duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    report: Mapped[dict[str, object] | None] = mapped_column(JSONB, nullable=True)
+
+
 class MarketIndexTopMoverRecord(Base):
     """One top-gainer/loser card as reported by a market-index page capture."""
 

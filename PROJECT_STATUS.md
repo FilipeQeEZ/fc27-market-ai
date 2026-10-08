@@ -2,7 +2,17 @@
 
 ## Current milestone
 
-**Historical Backfill Foundation (POC)**
+**Historical Backfill v1 — controlled 50–100 card ingestion (live validation pending)**
+
+## Historical Backfill v1
+
+- Added an explicit local browser-extension backfill mode with a persisted run ID, selected-card queue, start/end status, per-card status, retry count, duration, parser quality and categorized failure reason. It advances sequentially at the existing 60-second minimum interval and can be stopped explicitly.
+- Card selection reads the latest successful M2.1 `/27/market-player-list` capture, keeps PC rows (including rows with no current price), sorts deterministically by price/player ID, and assigns price buckets. If 50–100 cards are available, all are used; for larger inputs, a deterministic selection of up to 60 spans price deciles. The inspected local capture had 60 unique PC cards, 44 with a current price (350 to 15,000,000 coins), and `ea_average` for 46. Rating and card/version are not persisted by M2.1, so those dimensions cannot be stratified.
+- The extension accepts only backend-selected HTTPS `www.futbin.com/27/player/{id}/...` URLs. It captures normal `document.documentElement.outerHTML` and uses the existing FUTBIN historical parser and `HistoricalPlayerPriceRepository`; PC/PS and daily/14-day graph views remain separate. Existing M2.1/M2.2/M2.3 workflows were left intact.
+- Added `historical_backfill_runs` via migration `0006_historical_backfill_runs`. Existing `historical_player_price_points` schema and its idempotency key remain unchanged. Per-card telemetry includes accepted/rejected/zero/other/duplicate counts, PC/PS and hourly-like/daily counts, timestamps, span, median 14-day spacing, retries, duration, quality, and categorized errors. Run reports group failures and calculate point-availability coverage by outcome horizon.
+- Backtest compatibility is reported in three separate dimensions: graph data availability, M4.2 execution support, and strategy performance. M4.2 currently reads only `market_player_snapshots`; thus Historical Backfill v1 points do not yet support M4.2 execution. The graph's hourly-like/daily resolution cannot support 5m/15m/30m execution, and no performance is evaluated.
+- PostgreSQL migration `0006_historical_backfill_runs` is applied locally (Alembic head). Full PostgreSQL-enabled suite: `196 passed, 0 skipped`; service-worker tests: `14 passed`; `compileall` and `git diff --check` passed. **The live 50–100 card browser run has not yet been performed:** this session exposes only Codex In-app Browser, not the installed Chrome instance/extension. Do not treat the milestone as live-validated until that browser run is completed and the real coverage report is captured.
+- No full-market crawl, M3/M4 logic changes, M4.3, or commit/push.
 
 ## Historical Backfill Foundation
 
@@ -132,5 +142,5 @@ The next work can be scoped as a historical backfill collector after review of t
 ## Deliberately deferred
 
 - FUT.GG and other external/community data sources, and automated multi-page collection.
-- Player-page deep collection, sales history, server-side schedulers/workers, automatic multi-page navigation, retention policies, and database deployment/backup operations.
+- Full-market historical backfill, sales history, server-side schedulers/workers, automatic multi-page market-source rotation beyond explicit M2.3 sources, retention policies, and database deployment/backup operations.
 - External market data sources, market scanning, trading signals, AI analysis, and frontend dashboard.

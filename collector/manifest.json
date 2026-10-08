@@ -8,6 +8,7 @@
     "https://www.futbin.com/27/market-player-list*",
     "https://www.futbin.com/27/priceranges*",
     "https://www.futbin.com/27/market*",
+    "https://www.futbin.com/27/player/*",
     "http://127.0.0.1:8000/*"
   ],
   "content_scripts": [
@@ -15,7 +16,8 @@
       "matches": [
         "https://www.futbin.com/27/market-player-list*",
         "https://www.futbin.com/27/priceranges*",
-        "https://www.futbin.com/27/market*"
+        "https://www.futbin.com/27/market*",
+        "https://www.futbin.com/27/player/*"
       ],
       "js": ["content.js"],
       "run_at": "document_idle"

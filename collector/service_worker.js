@@ -11,11 +11,14 @@ const SOURCE_URLS = {
 };
 const ALARM_NAME = "fc27-market-collector-schedule";
 const LEGACY_ALARM_NAME = "fc27-market-player-list-auto";
+const BACKFILL_API = "http://127.0.0.1:8000/api/historical-backfill";
+const BACKFILL_ALARM_NAME = "fc27-historical-backfill-next-card";
 const MIN_INTERVAL_SECONDS = 60;
 const MAX_INTERVAL_SECONDS = 86_400;
 const TRANSIENT_RETRIES = 1;
 let autoCaptureInProgress = false;
 let manualCaptureInProgress = false;
+let historicalCardCaptureInProgress = false;
 
 function isSupportedPage(url, captureType) {
   const expectedUrl = SOURCE_URLS[captureType];
@@ -37,7 +40,184 @@ async function getCaptureState() {
     "lastResult", "lastError", "records", "rejected", "captureType",
     "currentSource", "nextSource", "sourceStatus", "lastCaptureDurationMs",
     "autoTabId", "retrySource", "retriesRemaining", "nextCaptureAt",
+    "historicalBackfillRunId", "historicalBackfillTabId", "historicalBackfillCard",
+    "historicalBackfillStatus", "historicalBackfillCardsDone", "historicalBackfillNextAt",
   ]);
+}
+
+function isSupportedHistoricalPlayerUrl(value, expectedPlayerId = null) {
+  try {
+    const parsed = new URL(value);
+    const match = parsed.pathname.match(/^\/27\/player\/(\d+)(?:\/[^/?#]+)?\/?$/);
+    return parsed.protocol === "https:" && parsed.hostname === "www.futbin.com"
+      && parsed.port === "" && parsed.username === "" && parsed.password === ""
+      && !parsed.search && !parsed.hash && Boolean(match)
+      && (expectedPlayerId === null || match[1] === String(expectedPlayerId));
+  } catch (_error) { return false; }
+}
+
+function sameSelectedPlayerUrl(actual, selected) {
+  try {
+    const actualUrl = new URL(actual);
+    const selectedUrl = new URL(selected);
+    return actualUrl.origin === selectedUrl.origin
+      && actualUrl.pathname.replace(/\/+$/, "") === selectedUrl.pathname.replace(/\/+$/, "")
+      && !actualUrl.search && !actualUrl.hash;
+  } catch (_error) { return false; }
+}
+
+async function historicalBackfillStart() {
+  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  let current;
+  try { current = new URL(tab?.url || ""); } catch (_error) { current = null; }
+  if (!tab?.id || current?.hostname !== "www.futbin.com" || current.protocol !== "https:") {
+    return { ok: false, message: "Start the explicit backfill from a normal FUTBIN tab." };
+  }
+  const response = await fetch(`${BACKFILL_API}/runs`, { method: "POST" });
+  const run = await response.json().catch(() => ({}));
+  if (!response.ok) return { ok: false, message: run.detail || `Backfill run creation failed (HTTP ${response.status}).` };
+  await chrome.storage.local.set({
+    historicalBackfillRunId: run.run_id, historicalBackfillTabId: tab.id,
+    historicalBackfillStatus: "running", historicalBackfillCardsDone: 0,
+    historicalBackfillCard: null, historicalBackfillNextAt: null,
+  });
+  await advanceHistoricalBackfill();
+  return { ok: true, runId: run.run_id, cardsRequested: run.selected_ids.length };
+}
+
+async function advanceHistoricalBackfill() {
+  const state = await getCaptureState();
+  if (!state.historicalBackfillRunId || state.historicalBackfillStatus !== "running") return;
+  let response;
+  try { response = await fetch(`${BACKFILL_API}/runs/${state.historicalBackfillRunId}/next`); }
+  catch (error) {
+    await chrome.storage.local.set({ historicalBackfillStatus: "error", historicalBackfillError: `Backend unavailable: ${error.message || String(error)}` });
+    return;
+  }
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    await chrome.storage.local.set({ historicalBackfillStatus: "error", historicalBackfillError: body.detail || `HTTP ${response.status}` });
+    return;
+  }
+  if (!body.next_card) {
+    await chrome.storage.local.set({ historicalBackfillStatus: body.run.status, historicalBackfillCard: null, historicalBackfillNextAt: null });
+    await chrome.alarms.clear(BACKFILL_ALARM_NAME);
+    return;
+  }
+  const card = body.next_card;
+  if (!isSupportedHistoricalPlayerUrl(card.url, card.player_id)) {
+    await recordHistoricalFailure(state.historicalBackfillRunId, card, "navigation_error", "Backend returned a non-whitelisted player URL.", 0, 0);
+    return;
+  }
+  const tab = await chrome.tabs.get(state.historicalBackfillTabId).catch(() => null);
+  if (!tab) {
+    await chrome.storage.local.set({ historicalBackfillStatus: "error", historicalBackfillError: "Backfill tab was closed." });
+    return;
+  }
+  const cardWithStart = { ...card, clientStartedAt: Date.now() };
+  await chrome.storage.local.set({ historicalBackfillCard: cardWithStart, historicalBackfillNextAt: null });
+  if (tab.url !== card.url) {
+    try { await chrome.tabs.update(tab.id, { url: card.url }); }
+    catch (error) {
+      await recordHistoricalFailure(state.historicalBackfillRunId, card, "navigation_error", error.message || String(error), 0, 0);
+    }
+  } else await captureHistoricalBackfillCard(tab.id, cardWithStart);
+}
+
+async function captureHistoricalBackfillCard(tabId, card) {
+  if (historicalCardCaptureInProgress) return;
+  historicalCardCaptureInProgress = true;
+  const state = await getCaptureState();
+  const runId = state.historicalBackfillRunId;
+  const startedAt = Date.now();
+  try {
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    if (!tab || !isSupportedHistoricalPlayerUrl(tab.url || "", card.player_id)) {
+      await recordHistoricalFailure(runId, card, "navigation_error", "The active tab URL did not match the selected card.", Date.now() - startedAt, 0);
+      return;
+    }
+    let capture;
+    try {
+      capture = await chrome.tabs.sendMessage(tabId, { type: "capture-current-dom", captureType: "historical-player" });
+    } catch (_error) {
+      await chrome.scripting.executeScript({ target: { tabId }, files: ["content.js"] });
+      capture = await chrome.tabs.sendMessage(tabId, { type: "capture-current-dom", captureType: "historical-player" });
+    }
+    if (!capture?.ok || !capture.payload?.html || !sameSelectedPlayerUrl(capture.payload.url || "", card.url)) {
+      await recordHistoricalFailure(runId, card, "capture_error", capture?.message || "DOM capture failed or page URL changed.", Date.now() - startedAt, 0);
+      return;
+    }
+    const requestBody = { ...capture.payload, retry_count: 0, duration_ms: Date.now() - (card.clientStartedAt || startedAt) };
+    let errorMessage = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        requestBody.retry_count = attempt;
+        const response = await fetch(`${BACKFILL_API}/runs/${runId}/cards/${card.player_id}/capture`, {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(requestBody),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (response.ok) {
+          await chrome.storage.local.set({
+            historicalBackfillCardsDone: (state.historicalBackfillCardsDone || 0) + 1,
+            historicalBackfillLastCard: { playerId: card.player_id, status: data.status, accepted: data.accepted_points || 0, rejected: data.rejected_points || 0 },
+          });
+          await scheduleHistoricalBackfillNext();
+          return;
+        }
+        errorMessage = data.detail || `Backend returned HTTP ${response.status}.`;
+        if (response.status < 500 || attempt === 1) break;
+      } catch (error) {
+        errorMessage = error.message || String(error);
+      }
+      if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 1_000));
+    }
+    await recordHistoricalFailure(runId, card, "network_error", errorMessage || "Backfill capture request failed.", Date.now() - startedAt, 1);
+  } catch (error) {
+    await recordHistoricalFailure(runId, card, "capture_error", error.message || String(error), Date.now() - startedAt, 0);
+  } finally {
+    historicalCardCaptureInProgress = false;
+  }
+}
+
+async function recordHistoricalFailure(runId, card, errorCode, errorReason, durationMs, retryCount) {
+  let response;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      response = await fetch(`${BACKFILL_API}/runs/${runId}/cards/${card.player_id}/failure`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ error_code: errorCode, error_reason: errorReason, duration_ms: durationMs, retry_count: retryCount }),
+      });
+      if (response.ok) break;
+    } catch (_error) { /* one conservative local-backend retry */ }
+    if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 1_000));
+  }
+  if (!response?.ok) {
+    await chrome.storage.local.set({ historicalBackfillStatus: "error", historicalBackfillError: "Could not record the card failure in PostgreSQL; the run was paused." });
+    return;
+  }
+  const acknowledged = await response.json().catch(() => ({}));
+  const state = await getCaptureState();
+  await chrome.storage.local.set({
+    historicalBackfillCardsDone: (state.historicalBackfillCardsDone || 0) + 1,
+    historicalBackfillLastCard: { playerId: card.player_id, status: acknowledged.status || "failed", error: errorReason },
+  });
+  await scheduleHistoricalBackfillNext();
+}
+
+async function scheduleHistoricalBackfillNext() {
+  const nextAt = new Date(Date.now() + MIN_INTERVAL_SECONDS * 1000).toISOString();
+  await chrome.storage.local.set({ historicalBackfillCard: null, historicalBackfillNextAt: nextAt });
+  chrome.alarms.create(BACKFILL_ALARM_NAME, { delayInMinutes: MIN_INTERVAL_SECONDS / 60 });
+}
+
+async function stopHistoricalBackfill() {
+  const state = await getCaptureState();
+  if (state.historicalBackfillRunId) {
+    await fetch(`${BACKFILL_API}/runs/${state.historicalBackfillRunId}/stop`, { method: "POST" }).catch(() => null);
+  }
+  await chrome.alarms.clear(BACKFILL_ALARM_NAME);
+  await chrome.storage.local.set({ historicalBackfillStatus: "stopped", historicalBackfillCard: null, historicalBackfillNextAt: null });
+  return { ok: true, status: "stopped" };
 }
 
 async function updateSourceStatus(source, result, durationMs, data = null) {
@@ -284,11 +464,24 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   }
   if (message?.type === "start-auto-capture") { startAutoCapture(Number(message.intervalSeconds)).then(sendResponse); return true; }
   if (message?.type === "stop-auto-capture") { stopAutoCapture().then(sendResponse); return true; }
+  if (message?.type === "start-historical-backfill") { historicalBackfillStart().then(sendResponse).catch((error) => sendResponse({ ok: false, message: error.message || String(error) })); return true; }
+  if (message?.type === "stop-historical-backfill") { stopHistoricalBackfill().then(sendResponse); return true; }
   return false;
 });
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === ALARM_NAME) await runScheduledCapture();
+  if (alarm.name === BACKFILL_ALARM_NAME) await advanceHistoricalBackfill();
+});
+
+chrome.tabs.onUpdated?.addListener(async (tabId, changeInfo) => {
+  if (changeInfo.status !== "complete") return;
+  const state = await getCaptureState();
+  const card = state.historicalBackfillCard;
+  if (!card || state.historicalBackfillStatus !== "running" || tabId !== state.historicalBackfillTabId) return;
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab || !isSupportedHistoricalPlayerUrl(tab.url || "", card.player_id)) return;
+  setTimeout(() => captureHistoricalBackfillCard(tabId, card), 5_000);
 });
 
 chrome.runtime.onStartup?.addListener(() => { clearLegacySchedule(); });
